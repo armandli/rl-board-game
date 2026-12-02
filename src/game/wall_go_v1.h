@@ -160,7 +160,7 @@ struct WallGoV1Game {
     case Phase::Select:
       if (action == PASS){
         mPlayer ^= 1;
-        update();
+        update(false);
       } else {
         mActive = (int8_t)action;
         mPhase = Phase::Move;
@@ -178,7 +178,8 @@ struct WallGoV1Game {
       mActive = -1;
       mPlayer ^= 1;
       mPhase = Phase::Select;
-      update();
+      // the regions change only if the wall split one
+      update(not connected(bit(cell), bit(cell + (is_east ? 1 : SIZE))));
     } break;
     }
   }
@@ -201,14 +202,11 @@ struct WallGoV1Game {
     }
     return reach;
   }
-  // player's pieces with somewhere to go
+  // player's pieces with somewhere to go: those next to an empty cell, since
+  // every destination (staying put included) passes through a neighbour, and
+  // a wall blocks a step either way
   uint64_t movable(int player) const {
-    uint64_t out = 0;
-    for (uint64_t m = mPieces[player]; m; m &= m - 1){
-      int cell = s::countr_zero(m);
-      if (destinations(cell)) out |= bit(cell);
-    }
-    return out;
+    return mPieces[player] & step(BOARD & ~(mPieces[0] | mPieces[1]));
   }
   // cells reachable from cells in one step, ignoring pieces
   uint64_t step(uint64_t cells) const {
@@ -219,14 +217,26 @@ struct WallGoV1Game {
   }
   // the region of cells connected to seed
   uint64_t region(uint64_t seed) const {
-    for (uint64_t next = seed | step(seed); next != seed; next = seed | step(seed))
+    Steps st(*this);
+    for (uint64_t next = st(seed); next != seed; next = st(seed))
       seed = next;
     return seed;
   }
+  // whether a path without walls joins cells a and b; stops as soon as the
+  // flood from a reaches b
+  bool connected(uint64_t a, uint64_t b) const {
+    Steps st(*this);
+    for (uint64_t next = st(a); not (a & b); next = st(a)){
+      if (next == a) return false;
+      a = next;
+    }
+    return true;
+  }
   // territories of both players: the regions holding only their pieces
+  // (regions without pieces score for nobody, so the floods start at pieces)
   void territories(uint64_t out[2]) const {
     out[0] = out[1] = 0;
-    for (uint64_t rest = BOARD; rest;){
+    for (uint64_t rest = mPieces[0] | mPieces[1]; rest;){
       uint64_t reg = region(rest & -rest);
       rest &= ~reg;
       bool a = reg & mPieces[0];
@@ -237,10 +247,10 @@ struct WallGoV1Game {
   }
   // whether some region holds pieces of both players
   bool contested() const {
-    for (uint64_t rest = BOARD; rest;){
+    for (uint64_t rest = mPieces[0]; rest;){
       uint64_t reg = region(rest & -rest);
+      if (reg & mPieces[1]) return true;
       rest &= ~reg;
-      if ((reg & mPieces[0]) and (reg & mPieces[1])) return true;
     }
     return false;
   }
@@ -295,6 +305,20 @@ struct WallGoV1Game {
   }
 
 protected:
+  // step() with the wall masks worked out once, for floods: cells plus
+  // their neighbours
+  struct Steps {
+    explicit Steps(const WallGoV1Game& g)
+    : east(~COL6 & ~g.mWallE & BOARD), west(east << 1),
+      south(~ROW6 & ~g.mWallS & BOARD), north(south << SIZE)
+    {}
+    uint64_t operator()(uint64_t cells) const {
+      return cells | (cells & east) << 1 | (cells & west) >> 1 | (cells & south) << SIZE | (cells & north) >> SIZE;
+    }
+
+    uint64_t east, west, south, north;
+  };
+
   static constexpr uint64_t BOARD = (1ULL << NUM_CELLS) - 1;
   static constexpr uint64_t ROW0  = (1ULL << SIZE) - 1;
   static constexpr uint64_t ROW6  = ROW0 << (NUM_CELLS - SIZE);
@@ -318,13 +342,16 @@ protected:
   void start_turns(){
     mPlayer = 0;
     mPhase = Phase::Select;
-    update();
+    update(true);
   }
   // at the start of a turn: ends the game once the players are walled apart
-  // or neither can act
-  void update(){
+  // or neither can act. A turn that did not split a region (a pass, or a
+  // wall between still connected cells) cannot end the contest, since moves
+  // stay inside their region and the game was contested when the turn began
+  void update(bool regions_changed){
     mCanAct = can_act(mPlayer);
-    mTerminal = not contested() or (not mCanAct and not can_act(mPlayer ^ 1));
+    mTerminal = (regions_changed and not contested()) or (not mCanAct and not can_act(mPlayer ^ 1));
+    assert(mTerminal or contested());
   }
 
   s::array<uint64_t, 2> mPieces{0, 0};

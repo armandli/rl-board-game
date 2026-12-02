@@ -57,6 +57,14 @@ struct OthelloAlphaBetaAgent : Agent<OthelloBitboard> {
   }
 
 protected:
+  // WEIGHTS as one mask of squares per distinct weight, so the positional
+  // score is a few popcounts instead of a walk over every disc
+  struct WeightMasks {
+    int      weights[64];
+    uint64_t masks[64];
+    int      size;
+  };
+
   static constexpr int INF = 1 << 28;
   static constexpr int WIN = 1 << 20;
   static constexpr int WEIGHTS[64] = {
@@ -76,10 +84,21 @@ protected:
     return d > 0 ? WIN + d : d < 0 ? -WIN + d : 0;
   }
 
+  static constexpr WeightMasks make_weight_masks(){
+    WeightMasks w{};
+    for (int sq = 0; sq < 64; ++sq){
+      int k = 0;
+      while (k < w.size and w.weights[k] != WEIGHTS[sq]) ++k;
+      if (k == w.size) w.weights[w.size++] = WEIGHTS[sq];
+      w.masks[k] |= 1ULL << sq;
+    }
+    return w;
+  }
   static int evaluate(uint64_t own, uint64_t opp, uint64_t own_moves){
+    static constexpr WeightMasks WEIGHT_MASKS = make_weight_masks();
     int score = 0;
-    for (uint64_t b = own; b; b &= b - 1) score += WEIGHTS[s::countr_zero(b)];
-    for (uint64_t b = opp; b; b &= b - 1) score -= WEIGHTS[s::countr_zero(b)];
+    for (int k = 0; k < WEIGHT_MASKS.size; ++k)
+      score += WEIGHT_MASKS.weights[k] * (s::popcount(own & WEIGHT_MASKS.masks[k]) - s::popcount(opp & WEIGHT_MASKS.masks[k]));
     int mobility = s::popcount(own_moves) - s::popcount(OthelloBitboard::legal_moves(opp, own));
     int corners = s::popcount(own & CORNERS) - s::popcount(opp & CORNERS);
     return score + 10 * mobility + 30 * corners;

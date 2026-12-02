@@ -312,6 +312,16 @@ struct ChessMoveList {
 };
 
 struct ChessPosition {
+  // what the legal destinations of every piece depend on, computed once per
+  // position: the checkers, the squares a non-king move must land on, the
+  // pinned pieces and the king's legal destinations (castling included)
+  struct LegalInfo {
+    uint64_t checks;
+    uint64_t target;
+    uint64_t pinned;
+    uint64_t king;
+  };
+
   static constexpr const char* START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
   ChessPosition(){ mBoard.fill(chess::NO_PIECE); }
@@ -380,7 +390,15 @@ struct ChessPosition {
       if (ep.size() != 2 or ep[0] < 'a' or ep[0] > 'h' or (ep[1] != '3' and ep[1] != '6'))
         throw s::invalid_argument("bad FEN en passant square: " + fen);
       int sq = (ep[1] - '1') * 8 + (ep[0] - 'a');
-      if (tables().pawn[p.mSide ^ 1][sq] & p.pieces(p.mSide, PAWN)) p.set_en_passant(sq);
+      // only a square a pawn of the side that just moved skipped: on the
+      // rank behind the double push, empty, with that pawn in front of it
+      // and its start square empty
+      int them = p.mSide ^ 1;
+      int pushed = them == WHITE ? sq + 8 : sq - 8;
+      int origin = them == WHITE ? sq - 8 : sq + 8;
+      bool skipped = (ep[1] == (them == WHITE ? '3' : '6')) and p.piece_on(sq) == NO_PIECE
+                 and p.piece_on(origin) == NO_PIECE and p.piece_on(pushed) == make_piece(them, PAWN);
+      if (skipped) p.set_en_passant_if_capturable(sq);
     }
     p.mHalfmove = (uint8_t)s::clamp(halfmove, 0, 255);
     p.mFullmove = (uint16_t)s::clamp(fullmove, 1, 65535);
@@ -566,6 +584,142 @@ struct ChessPosition {
     }
   }
 
+  LegalInfo legal_info() const {
+    using namespace chess;
+    const Tables& T = tables();
+    const int us = mSide, them = us ^ 1;
+    const uint64_t own = mByColor[us], opp = mByColor[them], occ = own | opp;
+    const int ksq = king_square(us);
+    LegalInfo li;
+    li.checks = attackers_to(ksq, occ) & opp;
+    uint64_t danger = attacks_by(them, occ ^ bit(ksq));
+    li.king = T.king[ksq] & ~own & ~danger;
+    if (not li.checks and (mCastling & (us == WHITE ? WHITE_OO | WHITE_OOO : BLACK_OO | BLACK_OOO))){
+      int base = us == WHITE ? 0 : 56;
+      int oo = us == WHITE ? WHITE_OO : BLACK_OO, ooo = us == WHITE ? WHITE_OOO : BLACK_OOO;
+      if ((mCastling & oo) and not (occ & (bit(base + 5) | bit(base + 6))) and not (danger & (bit(base + 5) | bit(base + 6))))
+        li.king |= bit(base + 6);
+      if ((mCastling & ooo) and not (occ & (bit(base + 1) | bit(base + 2) | bit(base + 3))) and not (danger & (bit(base + 2) | bit(base + 3))))
+        li.king |= bit(base + 2);
+    }
+    li.pinned = 0;
+    if (more_than_one(li.checks)){
+      li.target = 0;
+      return li;
+    }
+    li.target = (li.checks ? li.checks | T.between[ksq][s::countr_zero(li.checks)] : ~0ULL) & ~own;
+    uint64_t snipers = (T.rook(ksq, opp) & (pieces(them, ROOK) | pieces(them, QUEEN)))
+                     | (T.bishop(ksq, opp) & (pieces(them, BISHOP) | pieces(them, QUEEN)));
+    while (snipers){
+      uint64_t b = T.between[ksq][pop_lsb(snipers)] & occ;
+      if (b and not more_than_one(b)) li.pinned |= b & own;
+    }
+    return li;
+  }
+
+  // en passant by the pawn on from is legal: played on the occupancy
+  bool ep_legal(int from, uint64_t checks) const {
+    using namespace chess;
+    const Tables& T = tables();
+    const int us = mSide, them = us ^ 1;
+    int captured = mEp ^ 8;
+    uint64_t after = (occupied() ^ bit(from) ^ bit(captured)) | bit(mEp);
+    int ksq = king_square(us);
+    return not ((T.rook(ksq, after) & (pieces(them, ROOK) | pieces(them, QUEEN)))
+              | (T.bishop(ksq, after) & (pieces(them, BISHOP) | pieces(them, QUEEN)))
+              | (checks & ~bit(captured)));
+  }
+
+  // legal destinations of the side to move's piece on from
+  uint64_t destinations(int from, const LegalInfo& li) const {
+    using namespace chess;
+    const Tables& T = tables();
+    const int us = mSide;
+    const uint64_t occ = occupied();
+    uint64_t to;
+    switch (piece_type(mBoard[from])){
+    case KING:
+      return li.king;
+    case KNIGHT:
+      return (li.pinned & bit(from)) ? 0 : T.knight[from] & li.target;
+    case BISHOP:
+      to = T.bishop(from, occ) & li.target;
+    break; case ROOK:
+      to = T.rook(from, occ) & li.target;
+    break; case QUEEN:
+      to = T.queen(from, occ) & li.target;
+    break; default: {
+      const int forward = us == WHITE ? 8 : -8;
+      const uint64_t double_rank = us == WHITE ? RANK_1 << 8 : RANK_1 << 48;
+      to = 0;
+      int one = from + forward;
+      if (not (occ & bit(one))){
+        to |= bit(one);
+        if ((bit(from) & double_rank) and not (occ & bit(one + forward))) to |= bit(one + forward);
+      }
+      to |= T.pawn[us][from] & mByColor[us ^ 1];
+      to &= li.target;
+      if (li.pinned & bit(from)) to &= T.line[king_square(us)][from];
+      if (mEp != NO_SQUARE and (T.pawn[us][from] & bit(mEp)) and ep_legal(from, li.checks)) to |= bit(mEp);
+      return to;
+    }
+    }
+    if (li.pinned & bit(from)) to &= T.line[king_square(us)][from];
+    return to;
+  }
+
+  // squares of the side to move's pieces that have a legal move
+  uint64_t movable(const LegalInfo& li) const {
+    using namespace chess;
+    const Tables& T = tables();
+    const int us = mSide;
+    const uint64_t occ = occupied(), empty = ~occ, opp = mByColor[us ^ 1];
+    const int ksq = king_square(us);
+    uint64_t out = li.king ? bit(ksq) : 0;
+    if (not li.target) return out;
+    for (uint64_t b = pieces(us, KNIGHT) & ~li.pinned; b;){
+      int from = pop_lsb(b);
+      if (T.knight[from] & li.target) out |= bit(from);
+    }
+    for (uint64_t b = (pieces(us, BISHOP) | pieces(us, QUEEN)); b;){
+      int from = pop_lsb(b);
+      uint64_t to = T.bishop(from, occ) & li.target;
+      if (li.pinned & bit(from)) to &= T.line[ksq][from];
+      if (to) out |= bit(from);
+    }
+    for (uint64_t b = (pieces(us, ROOK) | pieces(us, QUEEN)) & ~out; b;){
+      int from = pop_lsb(b);
+      uint64_t to = T.rook(from, occ) & li.target;
+      if (li.pinned & bit(from)) to &= T.line[ksq][from];
+      if (to) out |= bit(from);
+    }
+    // pawns in bulk for the unpinned ones: a single push, a double push
+    // (through an empty square) or a capture landing on the target
+    uint64_t pawns = pieces(us, PAWN);
+    uint64_t free = pawns & ~li.pinned;
+    if (us == WHITE){
+      uint64_t one = (free << 8) & empty;
+      uint64_t two = ((one & (RANK_1 << 16)) << 8) & empty;
+      out |= ((one & li.target) >> 8) | ((two & li.target) >> 16)
+           | ((((free << 7) & ~FILE_H) & opp & li.target) >> 7) | ((((free << 9) & ~FILE_A) & opp & li.target) >> 9);
+    } else {
+      uint64_t one = (free >> 8) & empty;
+      uint64_t two = ((one & (RANK_1 << 40)) >> 8) & empty;
+      out |= ((one & li.target) << 8) | ((two & li.target) << 16)
+           | ((((free >> 9) & ~FILE_H) & opp & li.target) << 9) | ((((free >> 7) & ~FILE_A) & opp & li.target) << 7);
+    }
+    for (uint64_t b = pawns & li.pinned; b;){
+      int from = pop_lsb(b);
+      if (destinations(from, li)) out |= bit(from);
+    }
+    if (mEp != NO_SQUARE)
+      for (uint64_t b = pawns & T.pawn[us ^ 1][mEp] & ~out; b;){
+        int from = pop_lsb(b);
+        if (ep_legal(from, li.checks)) out |= bit(from);
+      }
+    return out;
+  }
+
   // the move from -> to with its kind worked out from the position;
   // promotion is the piece a pawn reaching the last rank becomes
   ChessMove make_move_from(int from, int to, int promotion = chess::QUEEN) const {
@@ -597,6 +751,7 @@ struct ChessPosition {
     mKey ^= ZOBRIST.castling[mCastling];
     if (mEp != NO_SQUARE) mKey ^= ZOBRIST.en_passant[mEp & 7];
     mEp = NO_SQUARE;
+    int ep = NO_SQUARE;
     if (mHalfmove < 255) ++mHalfmove;
 
     if (m.kind() == ChessMove::Castling){
@@ -616,8 +771,7 @@ struct ChessPosition {
           remove_piece(to);
           put_piece(make_piece(us, m.promotion()), to);
         } else if ((from ^ to) == 16){
-          int ep = (from + to) / 2;
-          if (tables().pawn[us][ep] & pieces(them, PAWN)) set_en_passant(ep);
+          ep = (from + to) / 2;
         }
       }
     }
@@ -626,6 +780,7 @@ struct ChessPosition {
     if (us == BLACK) ++mFullmove;
     mSide = (uint8_t)them;
     mKey ^= ZOBRIST.side;
+    if (ep != NO_SQUARE) set_en_passant_if_capturable(ep);
   }
 
   // leaf nodes of the legal move tree, for testing move generation
@@ -696,9 +851,22 @@ protected:
     mByColor[chess::piece_color(piece)] ^= m;
     mKey ^= chess::ZOBRIST.piece[piece][from] ^ chess::ZOBRIST.piece[piece][to];
   }
-  void set_en_passant(int sq){
+  // the side to move may capture en passant on sq only when a pawn of theirs
+  // can do it legally; otherwise no en passant square is set, so the key
+  // matches the same position reached without the double push (FIDE counts
+  // positions with the same legal moves as repeated)
+  void set_en_passant_if_capturable(int sq){
+    using namespace chess;
+    uint64_t capturers = tables().pawn[mSide ^ 1][sq] & pieces(mSide, PAWN);
+    if (not capturers) return;
     mEp = (uint8_t)sq;
-    mKey ^= chess::ZOBRIST.en_passant[sq & 7];
+    uint64_t checks = attackers_to(king_square(mSide), occupied()) & mByColor[mSide ^ 1];
+    while (capturers)
+      if (ep_legal(pop_lsb(capturers), checks)){
+        mKey ^= ZOBRIST.en_passant[sq & 7];
+        return;
+      }
+    mEp = NO_SQUARE;
   }
 
   s::array<uint64_t, 6> mByType{};
@@ -785,6 +953,13 @@ struct ChessGame {
     update();
   }
   static ChessGame from_fen(const s::string& fen){ return ChessGame(ChessPosition::from_fen(fen)); }
+  // copies only the history entries in use (keys up to the halfmove clock),
+  // most of the object is the history array
+  ChessGame(const ChessGame& o){ copy_from(o); }
+  ChessGame& operator=(const ChessGame& o){
+    if (this != &o) copy_from(o);
+    return *this;
+  }
 
   const ChessPosition& position() const { return mPos; }
   int to_play() const { return mPos.side(); }
@@ -821,13 +996,7 @@ struct ChessGame {
   // squares whose piece has a legal move
   uint64_t movable() const { return mMovable; }
   // destinations of the piece on from
-  uint64_t destinations(int from) const {
-    ChessMoveList list;
-    mPos.legal_moves(list, chess::bit(from));
-    uint64_t out = 0;
-    for (ChessMove m : list) out |= chess::bit(m.to());
-    return out;
-  }
+  uint64_t destinations(int from) const { return mPos.destinations(from, mInfo); }
 
   void legal_actions(ActionList<NUM_ACTIONS>& list) const {
     list.size = 0;
@@ -923,13 +1092,11 @@ protected:
 
   // works out the movable pieces and whether the game ended
   void update(){
-    ChessMoveList list;
-    mPos.legal_moves(list);
-    mMovable = 0;
-    for (ChessMove m : list) mMovable |= chess::bit(m.from());
+    mInfo = mPos.legal_info();
+    mMovable = mPos.movable(mInfo);
     mWinner = -1;
-    if (list.empty()){
-      if (mPos.in_check()){
+    if (not mMovable){
+      if (mInfo.checks){
         mResult = ChessResult::Checkmate;
         mWinner = (int8_t)(to_play() ^ 1);
       } else {
@@ -948,6 +1115,21 @@ protected:
     }
   }
 
+  void copy_from(const ChessGame& o){
+    mPos = o.mPos;
+    mInfo = o.mInfo;
+    mMovable = o.mMovable;
+    mPly = o.mPly;
+    mFrom = o.mFrom;
+    mTo = o.mTo;
+    mWinner = o.mWinner;
+    mRepeats = o.mRepeats;
+    mPhase = o.mPhase;
+    mResult = o.mResult;
+    int n = s::min(o.mPos.halfmove_clock(), HISTORY - 1) + 1;
+    s::copy_n(o.mKeys.data(), n, mKeys.data());
+  }
+
   static uint64_t mix64(uint64_t x){
     x += 0x9e3779b97f4a7c15ULL;
     x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
@@ -956,6 +1138,7 @@ protected:
   }
 
   ChessPosition                 mPos;
+  ChessPosition::LegalInfo      mInfo{};
   uint64_t                      mMovable = 0;
   int32_t                       mPly = 0;
   int8_t                        mFrom = -1;

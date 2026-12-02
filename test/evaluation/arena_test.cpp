@@ -76,6 +76,31 @@ TEST(Agents, RolloutMCTSBeatsRandom){
   EXPECT_GT(r::play_match<Game>(mcts, random, 10, 2, rng).score(), 0.8);
 }
 
+// a position with one legal action (a forced pass included) needs no search
+TEST(Agents, RolloutMCTSPlaysForcedMoves){
+  r::RolloutMCTSAgent<Game> mcts(50, 1);
+  std::mt19937_64 rng(9);
+  r::ActionList<Game::NUM_ACTIONS> legal;
+  int forced = 0, passes = 0;
+  for (int game = 0; game < 300 and passes < 3; ++game){
+    Game g;
+    while (not g.is_terminal()){
+      g.legal_actions(legal);
+      if (legal.size == 1){
+        std::vector<const Game*> games{&g};
+        std::vector<int> actions;
+        mcts.select_actions(games, actions);
+        ASSERT_EQ(actions[0], legal[0]);
+        forced += 1;
+        passes += legal[0] == Game::PASS;
+      }
+      g.apply(g.random_action(rng()));
+    }
+  }
+  EXPECT_GT(forced, 0);
+  EXPECT_GT(passes, 0);
+}
+
 TEST(Agents, NetworkAgentPlaysLegalMovesAndBeatsRandom){
   r::OthelloEncoder enc;
   rt::OthelloTrueModel model;

@@ -5,6 +5,15 @@ project(rl-board-game)
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
+# hardware popcount, tzcnt/lzcnt and pdep/pext for the bitboard games (any
+# x86-64 CPU since 2013); without them std::popcount is a library call. Only
+# bit instructions: -march would also allow FMA contraction, which changes
+# float results. pdep is microcoded (slow but correct) on AMD Zen 1 and 2
+option(RLBG_BIT_INSTRUCTIONS "Use POPCNT, BMI1/2 and LZCNT on x86-64" ON)
+if(RLBG_BIT_INSTRUCTIONS AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND NOT MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-mpopcnt$<SEMICOLON>-mbmi$<SEMICOLON>-mbmi2$<SEMICOLON>-mlzcnt>)
+endif()
+
 # ML backends: each one is optional and enabled only when its library is found.
 # Targets link rlbg_torch to use it; code checks RLBG_HAS_TORCH / RLBG_TORCH_CUDA.
 
