@@ -98,6 +98,15 @@ if(TARGET rlbg_libtorch)
   target_link_libraries(wall_go_v1_muzero_torch_train rlbg_libtorch CLI11::CLI11)
 endif()
 
+# MuZero self-play training for chess on LibTorch
+if(TARGET rlbg_libtorch)
+  add_executable(chess_muzero_torch_train chess_muzero_torch_train.cpp)
+
+  set_property(TARGET chess_muzero_torch_train PROPERTY CXX_STANDARD 26)
+
+  target_link_libraries(chess_muzero_torch_train rlbg_libtorch CLI11::CLI11)
+endif()
+
 if(TARGET rlbg_libtorch)
   add_executable(othello_muzero_torch_bench othello_muzero_torch_bench.cpp)
 
@@ -122,3 +131,10 @@ if(TARGET rlbg_libtorch)
   target_link_libraries(othello_muzero_torch_play rlbg_libtorch CLI11::CLI11
     ftxui::screen ftxui::dom ftxui::component)
 endif()
+
+# chess perft and random self-play benchmark
+add_executable(chess_perft chess_perft.cpp)
+
+set_property(TARGET chess_perft PROPERTY CXX_STANDARD 26)
+
+target_link_libraries(chess_perft util game CLI11::CLI11)

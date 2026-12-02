@@ -38,8 +38,8 @@ swapped out:
 
 | directory | interface | implementation |
 |-----------|-----------|----------------|
-| `game/` | `MuZeroGame` concept | `OthelloBitboard`: bitboard othello for fast search |
-| `encoder/` | `Encoder<Game>`: state to token features, board symmetries | `OthelloEncoder`: a token per square, side-to-move relative, 8 symmetries |
+| `game/` | `MuZeroGame` concept | `OthelloBitboard`: bitboard othello for fast search; `Chess`: bitboard chess, see [Chess](#chess) |
+| `encoder/` | `Encoder<Game>`: state to token features, board symmetries | `OthelloEncoder`: a token per square, side-to-move relative, 8 symmetries; `ChessEncoder` |
 | `model/` | `MuZeroModel`: represent, dynamics, predict + auxiliary heads | `TransformerMuZero`: pre-norm transformer (RMSNorm, SwiGLU, fused attention) over board tokens |
 | `search/` | `Search<Game>`, `Inference` | `MCGS`: Monte-Carlo graph search on the learned model with a Gumbel MuZero or PUCT root |
 | `selfplay/` | | `SelfPlayActor`, `ReanalyzeActor`, `InferenceServer` batching all actors on the GPU |
@@ -198,6 +198,47 @@ weak players are coin flips until late. An offline check of such a network
 calls 84% of the last four positions of held-out games correctly, against
 74% for the disc count.
 
+## Chess
+
+`src/game/chess.h` implements chess under the FIDE Laws of Chess: castling,
+en passant, promotion to any piece, checkmate, stalemate, the repetition and
+move-count draws, and insufficient material.
+
+- `ChessPosition` is the board: 64-bit bitboards with magic bitboard sliders,
+  fully legal move generation (pins and checks are resolved while generating,
+  no make/test/unmake), copy-make moves of a ~150 byte value, incremental
+  Zobrist keys, FEN and UCI move strings.
+- `ChessGame<Rules>` is the `MuZeroGame`. The model has one action per token,
+  so a move is 2 or 3 actions by the same player: select the piece's square,
+  select its destination (castling is the king's two-square move), and for a
+  promotion select the piece (actions 64-67). Squares are seen from the side to
+  move (ranks mirrored for black).
+- `ChessEncoder` has 68 tokens (64 squares from the side to move, 4
+  promotion choices) with piece classes, legal actions, phase, attacked
+  squares, en passant, castling rights, check, the move clock and repetitions.
+
+A self-play agent cannot claim a draw, so the claimable draws are made
+automatic. `Chess` (`CHESS_RULES`) ends the game at threefold repetition and
+at the 50 move rule, as engines and AlphaZero do. `ChessFide`
+(`CHESS_FIDE_RULES`) ends it only at the automatic FIDE draws, fivefold
+repetition and the 75 move rule. `ChessRules::max_plies` can also cap game
+length.
+
+```sh
+build/bin/chess_perft -d 6                           # perft(6) = 119060324
+build/bin/chess_perft --fen "<fen>" -d 5 --divide    # counts per root move, to diff against another engine
+build/bin/chess_perft -d 0 -g 20000                  # random games through the MuZero actions
+build/bin/chess_muzero_torch_train                   # train, resuming from data/chess_muzero_torch
+build/bin/chess_muzero_torch_train --rules fide --print-config
+```
+
+On one core, perft runs at 70-150M leaf nodes/s, and random games run at
+about 5,000 games/s (1.5M moves/s), with terminal and draw checks after every
+move. The trainer's defaults are a starting point and have not been tuned.
+It turns the ownership loss off (`--ownership-weight 0`): the final
+token classes are recorded from white's side, while black's board tokens are
+mirrored.
+
 ## Tests
 
 ```sh
@@ -210,8 +251,8 @@ GoogleTest suites live in `test/`, one executable per component:
 
 | suite | covers |
 |-------|--------|
-| `game_test` | geometry types, `OthelloGameState`, `OthelloBitboard` (checked against `OthelloGameState`), `ConnectXGameState` (checked against a brute force line counter), minimax and rollout graph search |
-| `encoder_test` | features, token classes, symmetries form D4 and preserve the rules |
+| `game_test` | geometry types, `OthelloGameState`, `OthelloBitboard` (checked against `OthelloGameState`), `ConnectXGameState` (checked against a brute force line counter), minimax and rollout graph search; chess perft on the standard and tricky positions, magic tables against ray walking, FEN, keys, every rule and draw, actions against legal moves |
+| `encoder_test` | features, token classes, symmetries form D4 and preserve the rules; chess side-to-move invariance under the color mirror |
 | `experience_test` | replay buffer windowing, uniform sampling, thread safety; experience file round trip, rotation, truncation |
 | `mlx_util_test` | modules, io, gradients, optimizers, transformer blocks |
 | `model_test` | `TransformerMuZero` shapes, normalization, action conditioning, weights io; `ModelInference` batching, precision, threads |
