@@ -35,3 +35,5 @@ build/
 
 # training experience, checkpoints, snapshots and logs
 data/
+
+.claude/token-status/
