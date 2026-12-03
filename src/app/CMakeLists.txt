@@ -98,6 +98,15 @@ if(TARGET rlbg_libtorch)
   target_link_libraries(wall_go_v1_muzero_torch_train rlbg_libtorch CLI11::CLI11)
 endif()
 
+# MuZero self-play training for 2 player Wall Go v2 on LibTorch
+if(TARGET rlbg_libtorch)
+  add_executable(wall_go_v2_muzero_torch_train wall_go_v2_muzero_torch_train.cpp)
+
+  set_property(TARGET wall_go_v2_muzero_torch_train PROPERTY CXX_STANDARD 26)
+
+  target_link_libraries(wall_go_v2_muzero_torch_train rlbg_libtorch CLI11::CLI11)
+endif()
+
 # MuZero self-play training for chess on LibTorch
 if(TARGET rlbg_libtorch)
   add_executable(chess_muzero_torch_train chess_muzero_torch_train.cpp)
@@ -138,6 +147,13 @@ add_executable(chess_perft chess_perft.cpp)
 set_property(TARGET chess_perft PROPERTY CXX_STANDARD 26)
 
 target_link_libraries(chess_perft util game CLI11::CLI11)
+
+# Wall Go v2 random game benchmark for 2 to 4 players
+add_executable(wall_go_v2_bench wall_go_v2_bench.cpp)
+
+set_property(TARGET wall_go_v2_bench PROPERTY CXX_STANDARD 26)
+
+target_link_libraries(wall_go_v2_bench util game CLI11::CLI11)
 
 # deepen a LibTorch MuZero model with identity initialized blocks
 if(TARGET rlbg_libtorch)
