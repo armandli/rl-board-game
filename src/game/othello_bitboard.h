@@ -6,6 +6,7 @@
 #include <ostream>
 
 #include <muzero_game.h>
+#include <othello_bits.h>
 
 namespace rlbg {
 
@@ -76,36 +77,20 @@ struct OthelloBitboard {
     return mix(black()) ^ mix(white() ^ 0x9e3779b97f4a7c15ULL) ^ (mPlayer ? 0xd1b54a32d192ed03ULL : 0ULL);
   }
 
-  // placements for player p against opponent o, Kogge-Stone style flood fill
-  // along the eight directions
+  // placements for player p against opponent o
   static uint64_t legal_moves(uint64_t p, uint64_t o){
-    uint64_t empty = ~(p | o);
-    uint64_t moves = 0;
-    for (int i = 0; i < 4; ++i){
-      uint64_t mo = o & MASKS[i];
-      moves |= sweep(p, mo, DIRS[i]) & empty;
-      moves |= sweep(p, mo, -DIRS[i]) & empty;
-    }
-    return moves;
+    return othello_bits::legal_moves(p, o);
   }
 
   // discs of o flipped by p placing on sq
   static uint64_t flips(uint64_t p, uint64_t o, int sq){
-    uint64_t f = 0;
-    uint64_t m = 1ULL << sq;
-    for (int i = 0; i < 4; ++i){
-      uint64_t mo = o & MASKS[i];
-      for (int d : {DIRS[i], -DIRS[i]}){
-        uint64_t x = 0;
-        uint64_t t = shift(m, d);
-        while (t & mo){
-          x |= t;
-          t = shift(t, d);
-        }
-        if (t & p) f |= x;
-      }
-    }
-    return f;
+    return othello_bits::flips(p, o, sq);
+  }
+
+  // a uniformly random legal action from a 64 bit random number, without
+  // listing the actions; for random playouts
+  int random_action(uint64_t r) const {
+    return mLegal == 0 ? PASS : othello_bits::random_bit(mLegal, r);
   }
 
   s::ostream& print(s::ostream& out) const {
@@ -127,23 +112,6 @@ struct OthelloBitboard {
   }
 
 protected:
-  // east, south, south-east, south-west; the 0x7e mask keeps runs that move
-  // across columns from wrapping around the board edge
-  static constexpr int      DIRS[4]  = {1, 8, 9, 7};
-  static constexpr uint64_t MASKS[4] = {
-    0x7e7e7e7e7e7e7e7eULL, 0xffffffffffffffffULL, 0x7e7e7e7e7e7e7e7eULL, 0x7e7e7e7e7e7e7e7eULL,
-  };
-
-  static uint64_t shift(uint64_t b, int d){
-    return d > 0 ? b << d : b >> -d;
-  }
-  // squares one step beyond each run of o that starts next to p
-  static uint64_t sweep(uint64_t p, uint64_t mo, int d){
-    uint64_t x = shift(p, d) & mo;
-    for (int i = 0; i < 5; ++i)
-      x |= shift(x, d) & mo;
-    return shift(x, d);
-  }
   static uint64_t mix(uint64_t x){
     x += 0x9e3779b97f4a7c15ULL;
     x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;

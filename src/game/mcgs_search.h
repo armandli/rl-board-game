@@ -22,10 +22,12 @@ struct Node {
 
   GameState<Board,Sub>*           state;
   umap<Move, s::pair<Node*,uint>> children;
-  float                           u;
   s::vector<float>                pa;
+  float                           u;
   float                           q;
   uint                            n;
+  // u and pa hold a prediction; u alone cannot tell, a prediction may be 0
+  bool                            predicted = false;
 };
 
 template <typename Board, typename Sub>
@@ -62,12 +64,28 @@ struct MCPlayout {
 
         assert(moves.size() > 0);
 
-        s::uniform_int_distribution<uint> dist(0, moves.size()-1);
-        uint idx = dist(get_default_random_engine());
+        // a random placement; pass only when there is none, and never
+        // resign, or most playouts end early by a resignation that says
+        // nothing about the position
+        uint plays = 0;
+        for (const Move& move : moves)
+          if (move.mty == M::Play) ++plays;
+        Move pick = moves[0];
+        if (plays > 0){
+          uint k = s::uniform_int_distribution<uint>(0, plays - 1)(get_default_random_engine());
+          for (const Move& move : moves)
+            if (move.mty == M::Play and k-- == 0){
+              pick = move;
+              break;
+            }
+        } else
+          for (const Move& move : moves)
+            if (move.mty == M::Pass){
+              pick = move;
+              break;
+            }
 
-        assert(idx < moves.size());
-
-        [[maybe_unused]] bool applied = s.apply(PlayerMove(s.next_player(), moves[idx]));
+        [[maybe_unused]] bool applied = s.apply(PlayerMove(s.next_player(), pick));
         assert(applied);
         steps++;
       }
@@ -150,10 +168,11 @@ void mcgs_rollout(
   if (node->state->is_terminal()){
     node->u = node->state->score(player);
   // 3. playout/predict
-  } else if (node->u == 0.f){
+  } else if (not node->predicted){
     auto [u, pa] = pred(node->state, player);
     node->u = u;
     node->pa = pa;
+    node->predicted = true;
   } else {
     // note: mcgs would crash if DAG has cycles
     Move move = sel(node, player);

@@ -436,3 +436,121 @@ TEST(Chess, ActionsMatchLegalMoves){
     EXPECT_NE(g.result(), r::ChessResult::Ongoing);
   }
 }
+
+// an en passant square nobody can use legally (here the capture would open
+// the king's rank) does not make the position differ from its repetitions
+TEST(Chess, UnusableEnPassantDoesNotHideRepetition){
+  G g = G::from_fen("7k/2p5/8/KP5r/8/8/8/8 b - - 0 1");
+  play_uci(g, {"c7c5"});
+  EXPECT_EQ(g.position().en_passant(), c::NO_SQUARE);
+  EXPECT_EQ(g.position().key(), g.position().compute_key());
+  std::vector<std::string> shuffle = {"a5a6", "h8g8", "a6a5", "g8h8"};
+  play_uci(g, shuffle);
+  EXPECT_EQ(g.repetitions(), 1);
+  play_uci(g, shuffle);
+  EXPECT_TRUE(g.is_terminal());
+  EXPECT_EQ(g.result(), r::ChessResult::Repetition);
+}
+
+// the movable pieces and their destinations, worked out without listing
+// moves, match the legal move list: along random games from the tricky
+// perft positions and the start, and over a perft tree
+TEST(Chess, MovableAndDestinationsMatchLegalMoves){
+  auto check = [](const G& g){
+    r::ChessMoveList moves;
+    g.position().legal_moves(moves);
+    uint64_t movable = 0;
+    uint64_t dest[64] = {};
+    for (r::ChessMove m : moves){
+      movable |= c::bit(m.from());
+      dest[m.from()] |= c::bit(m.to());
+    }
+    ASSERT_EQ(g.movable(), movable) << g;
+    for (uint64_t b = movable; b; b &= b - 1){
+      int from = std::countr_zero(b);
+      ASSERT_EQ(g.destinations(from), dest[from]) << g << c::square_name(from);
+    }
+  };
+  const char* fens[] = {
+    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+    "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+    "3k4/3p4/8/K1P4r/8/8/8/8 b - - 0 1",
+    "8/8/1k6/2b5/2pP4/8/5K2/8 b - d3 0 1",
+    "r3k2r/1b4bq/8/8/8/8/7B/R3K2R w KQkq - 0 1",
+    "r3k2r/8/3Q4/8/8/5q2/8/R3K2R b KQkq - 0 1",
+    "8/8/1P2K3/8/2n5/1q6/8/5k2 b - - 0 1",
+    "8/8/2k5/5q2/5n2/8/5K2/8 b - - 0 1",
+  };
+  std::mt19937_64 rng(17);
+  for (const char* fen : fens){
+    for (int game = 0; game < 40; ++game){
+      G g = G::from_fen(fen);
+      while (not g.is_terminal()){
+        check(g);
+        if (::testing::Test::HasFatalFailure()) return;
+        r::ChessMoveList moves;
+        g.position().legal_moves(moves);
+        g.apply_move(moves[(int)(rng() % (uint64_t)moves.size)]);
+      }
+    }
+    // every position two plies deep
+    G root = G::from_fen(fen);
+    r::ChessMoveList first;
+    root.position().legal_moves(first);
+    for (r::ChessMove m : first){
+      G a = root;
+      a.apply_move(m);
+      if (a.is_terminal()) continue;
+      check(a);
+      r::ChessMoveList second;
+      a.position().legal_moves(second);
+      for (r::ChessMove n : second){
+        G b = a;
+        b.apply_move(n);
+        if (not b.is_terminal()) check(b);
+      }
+    }
+  }
+}
+
+// a copy carries the repetition history: assigned over a game with a longer
+// history, it finishes a threefold repetition like the original
+TEST(Chess, CopyKeepsRepetitionHistory){
+  std::vector<std::string> shuffle = {"g1f3", "g8f6", "f3g1", "f6g8"};
+  G original;
+  play_uci(original, {"e2e4", "e7e5"});
+  play_uci(original, shuffle);
+  play_uci(original, {"g1f3", "g8f6"});
+  // a game with more history than the copy will use
+  G copy;
+  play_uci(copy, {"b1c3", "b8c6", "c3e4", "c6e5", "e4c3", "e5c6", "c3b1", "c6b8"});
+  ASSERT_GT(copy.position().halfmove_clock(), original.position().halfmove_clock());
+  copy = original;
+  G constructed(original);
+  for (G* g : {&original, &copy, &constructed}){
+    // the position after 1.e4 e5 recurs a third time
+    play_uci(*g, {"f3g1"});
+    EXPECT_EQ(g->repetitions(), 1);
+    play_uci(*g, {"f6g8"});
+    EXPECT_EQ(g->result(), r::ChessResult::Repetition);
+    EXPECT_EQ(g->hash(), original.hash());
+  }
+}
+
+TEST(ChessPosition, FenEnPassantOnlyWhenUsable){
+  // the c5 pawn is pinned to its king on g1 by the bishop on a7: no legal
+  // capture, so the FEN's d6 gives the same position as "-"
+  r::ChessPosition pinned = r::ChessPosition::from_fen("4k3/b7/8/2Pp4/8/8/8/6K1 w - d6 0 1");
+  r::ChessPosition plain = r::ChessPosition::from_fen("4k3/b7/8/2Pp4/8/8/8/6K1 w - - 0 1");
+  EXPECT_EQ(pinned.en_passant(), c::NO_SQUARE);
+  EXPECT_EQ(pinned.key(), plain.key());
+  // usable: kept
+  r::ChessPosition usable = r::ChessPosition::from_fen("4k3/8/8/2Pp4/8/8/8/6K1 w - d6 0 1");
+  EXPECT_EQ(usable.en_passant(), sq("d6"));
+  EXPECT_TRUE(has_move(usable, "c5d6"));
+  // no pawn could have skipped e3 (none on e4): ignored, no phantom capture
+  r::ChessPosition bogus = r::ChessPosition::from_fen("4k3/8/8/8/8/8/3P4/4K3 w - e3 0 1");
+  EXPECT_EQ(bogus.en_passant(), c::NO_SQUARE);
+  EXPECT_EQ(bogus.fen(), "4k3/8/8/8/8/8/3P4/4K3 w - - 0 1");
+}

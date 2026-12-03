@@ -13,6 +13,7 @@
 #include <types.h>
 #include <zobrist_hash.h>
 #include <game_base.h>
+#include <othello_bits.h>
 
 namespace rlbg {
 
@@ -173,6 +174,7 @@ protected:
   }
   // placements for p against o, flood fill along the eight directions
   static uint64_t legal(uint64_t p, uint64_t o){
+    if constexpr (SZ == 8) return othello_bits::legal_moves(p, o);
     uint64_t empty = ~(p | o) & BOARD;
     uint64_t moves = 0;
     for (int i = 0; i < 4; ++i){
@@ -184,6 +186,7 @@ protected:
   }
   // discs of o flipped by p placing on square m
   static uint64_t flips(uint64_t p, uint64_t o, uint64_t m){
+    if constexpr (SZ == 8) return othello_bits::flips(p, o, s::countr_zero(m));
     uint64_t f = 0;
     for (int i = 0; i < 4; ++i){
       uint64_t mo = o & MASKS[i];

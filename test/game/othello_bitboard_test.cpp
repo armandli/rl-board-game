@@ -126,3 +126,65 @@ TEST(OthelloBitboard, AgreesWithReferenceEngine){
     ASSERT_EQ(ref.winner(), winner) << "game " << game;
   }
 }
+
+namespace {
+
+// square by square walk along the 8 directions: the plain definition of the
+// othello rules, independent of the bitboard tricks in othello_bits.h
+uint64_t naive_flips(uint64_t p, uint64_t o, int sq){
+  if (((p | o) >> sq) & 1) return 0;
+  uint64_t f = 0;
+  for (int dr = -1; dr <= 1; ++dr)
+    for (int dc = -1; dc <= 1; ++dc){
+      if (dr == 0 and dc == 0) continue;
+      uint64_t run = 0;
+      int r = sq / 8 + dr, c = sq % 8 + dc;
+      while (r >= 0 and r < 8 and c >= 0 and c < 8 and (o >> (r * 8 + c)) & 1){
+        run |= 1ULL << (r * 8 + c);
+        r += dr;
+        c += dc;
+      }
+      if (r >= 0 and r < 8 and c >= 0 and c < 8 and (p >> (r * 8 + c)) & 1) f |= run;
+    }
+  return f;
+}
+
+} // namespace
+
+TEST(OthelloBitboard, MoveGenerationMatchesNaiveRules){
+  std::mt19937_64 rng(99);
+  // positions from random games, and random disc layouts that games rarely reach
+  std::vector<std::pair<uint64_t, uint64_t>> positions;
+  for (int game = 0; game < 300; ++game){
+    BB g;
+    while (not g.is_terminal()){
+      positions.emplace_back(g.own(), g.opp());
+      g.apply(random_action(g, rng));
+    }
+  }
+  for (int i = 0; i < 20000; ++i){
+    uint64_t a = rng(), b = rng() & rng();
+    positions.emplace_back(a & ~b & rng(), b & ~a);
+  }
+  for (auto [p, o] : positions){
+    uint64_t legal = 0;
+    for (int sq = 0; sq < 64; ++sq){
+      uint64_t want = naive_flips(p, o, sq);
+      if (want) legal |= 1ULL << sq;
+      if (not (((p | o) >> sq) & 1)) ASSERT_EQ(BB::flips(p, o, sq), want) << std::hex << p << " " << o << " " << sq;
+    }
+    ASSERT_EQ(BB::legal_moves(p, o), legal) << std::hex << p << " " << o;
+  }
+}
+
+TEST(OthelloBitboard, RandomActionIsUniformOverLegalActions){
+  std::mt19937_64 rng(5);
+  BB g;
+  for (int i = 0; i < 6; ++i) g.apply(random_action(g, rng));
+  std::vector<int> legal = actions(g);
+  std::map<int, int> counts;
+  int draws = 20000 * (int)legal.size();
+  for (int i = 0; i < draws; ++i) counts[g.random_action(rng())] += 1;
+  ASSERT_EQ(counts.size(), legal.size());
+  for (int a : legal) EXPECT_NEAR(counts[a], 20000, 800) << a;
+}

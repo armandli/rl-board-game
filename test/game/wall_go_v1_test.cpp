@@ -287,3 +287,80 @@ TEST(WallGoV1, RandomGamesKeepTheRulesAndEnd){
   random_games<r::WallGoV1Game<ANY_WALL>>(100, 3, 8 + 40 * 4 + 1);
   random_games<r::WallGoV1Game<ONE_PIECE>>(300, 4, 2 + 40 * 4 + 1);
 }
+
+namespace {
+
+// the rules computed from scratch, without the shortcuts the game takes:
+// movable pieces by their destinations, regions flooded from every cell,
+// the end of the game checked at every turn start
+template <typename Game>
+struct Reference {
+  const Game& g;
+
+  uint64_t movable(int player) const {
+    uint64_t out = 0;
+    for (uint64_t m = g.pieces(player); m; m &= m - 1)
+      if (g.destinations(std::countr_zero(m))) out |= 1ULL << std::countr_zero(m);
+    return out;
+  }
+  // regions of the whole board, each flooded cell by cell
+  std::vector<uint64_t> regions() const {
+    std::vector<uint64_t> out;
+    uint64_t seen = 0;
+    for (int c = 0; c < 49; ++c){
+      if ((seen >> c) & 1) continue;
+      uint64_t reg = 1ULL << c;
+      for (uint64_t next = reg | g.step(reg); next != reg; next = reg | g.step(reg)) reg = next;
+      seen |= reg;
+      out.push_back(reg);
+    }
+    return out;
+  }
+  uint64_t territory(int player) const {
+    uint64_t t = 0;
+    for (uint64_t reg : regions())
+      if ((reg & g.pieces(player)) and not (reg & g.pieces(player ^ 1))) t |= reg;
+    return t;
+  }
+  bool contested() const {
+    for (uint64_t reg : regions())
+      if ((reg & g.pieces(0)) and (reg & g.pieces(1))) return true;
+    return false;
+  }
+  bool can_act(int player) const { return g.walls_left(player) > 0 and movable(player) != 0; }
+  bool terminal() const {
+    return not contested() or (not can_act(g.to_play()) and not can_act(g.to_play() ^ 1));
+  }
+};
+
+template <typename Game>
+void check_against_reference(int games, uint64_t seed){
+  std::mt19937_64 rng(seed);
+  for (int n = 0; n < games; ++n){
+    Game g;
+    while (not g.is_terminal()){
+      Reference<Game> ref{g};
+      for (int p : {0, 1}){
+        ASSERT_EQ(g.movable(p), ref.movable(p)) << "game " << n;
+        ASSERT_EQ(g.territory(p), ref.territory(p)) << "game " << n;
+      }
+      if (g.phase() == Game::Phase::Select) ASSERT_FALSE(ref.terminal()) << "game " << n;
+      std::vector<int> a = actions(g);
+      g.apply(a[std::uniform_int_distribution<int>(0, (int)a.size() - 1)(rng)]);
+    }
+    Reference<Game> ref{g};
+    ASSERT_TRUE(ref.terminal()) << "game " << n;
+    ASSERT_EQ(g.territory(0), ref.territory(0));
+    ASSERT_EQ(g.territory(1), ref.territory(1));
+  }
+}
+
+} // namespace
+
+TEST(WallGoV1, ShortcutsMatchTheRulesFromScratch){
+  check_against_reference<G>(300, 11);
+  check_against_reference<r::WallGoV1Tutorial>(300, 12);
+  check_against_reference<r::WallGoV1Game<ANY_WALL>>(300, 13);
+  check_against_reference<r::WallGoV1Game<ONE_PIECE>>(300, 14);
+  check_against_reference<r::WallGoV1Game<r::WallGoV1Rules{4, 1, 42, true, false}>>(300, 15);
+}

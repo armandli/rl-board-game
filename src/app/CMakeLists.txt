@@ -138,3 +138,12 @@ add_executable(chess_perft chess_perft.cpp)
 set_property(TARGET chess_perft PROPERTY CXX_STANDARD 26)
 
 target_link_libraries(chess_perft util game CLI11::CLI11)
+
+# deepen a LibTorch MuZero model with identity initialized blocks
+if(TARGET rlbg_libtorch)
+  add_executable(muzero_torch_grow muzero_torch_grow.cpp)
+
+  set_property(TARGET muzero_torch_grow PROPERTY CXX_STANDARD 26)
+
+  target_link_libraries(muzero_torch_grow rlbg_libtorch CLI11::CLI11)
+endif()

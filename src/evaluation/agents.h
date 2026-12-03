@@ -65,7 +65,25 @@ protected:
     float value = 0.f;  // total, from the perspective of the player who moved into this node
   };
 
+  // uniformly random moves to the end; a game may pick one faster than
+  // listing every legal action by offering random_action(uint64_t)
+  void playout(Game& g){
+    if constexpr (requires(const Game& cg, uint64_t r){ { cg.random_action(r) } -> s::convertible_to<int>; }){
+      while (not g.is_terminal()) g.apply(g.random_action(mRng()));
+    } else {
+      ActionList<Game::NUM_ACTIONS> legal;
+      while (not g.is_terminal()){
+        g.legal_actions(legal);
+        g.apply(legal[s::uniform_int_distribution<int>(0, legal.size - 1)(mRng)]);
+      }
+    }
+  }
+
   int search(const Game& root){
+    // a forced move needs no search
+    ActionList<Game::NUM_ACTIONS> root_legal;
+    root.legal_actions(root_legal);
+    if (root_legal.size == 1) return root_legal[0];
     mNodes.clear();
     mNodes.push_back(Node{root});
     s::vector<int> path;
@@ -83,16 +101,14 @@ protected:
         path.push_back(n);
       }
       Game g = mNodes[n].state;
-      ActionList<Game::NUM_ACTIONS> legal;
-      while (not g.is_terminal()){
-        g.legal_actions(legal);
-        g.apply(legal[s::uniform_int_distribution<int>(0, legal.size - 1)(mRng)]);
-      }
+      playout(g);
+      // zero sum: one outcome serves both players
+      int outcome0 = g.outcome(0);
       mNodes[0].visits += 1;
       for (size_t i = 1; i < path.size(); ++i){
         Node& node = mNodes[path[i]];
         node.visits += 1;
-        node.value += g.outcome(mNodes[path[i - 1]].state.to_play());
+        node.value += mNodes[path[i - 1]].state.to_play() == 0 ? outcome0 : -outcome0;
       }
     }
     if (mNodes[0].num_children == 0) expand(0);

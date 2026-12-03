@@ -64,12 +64,12 @@ inline s::ostream& operator<<(s::ostream& out, const Pt& pt){
 }
 
 template <uint SZ>
-[[gnu::always_inline]] uint index(Pt p){
+[[gnu::always_inline]] inline uint index(Pt p){
   return p.r * SZ + p.c;
 }
 
 template <uint SZ>
-[[gnu::always_inline]] Pt point(uint idx){
+[[gnu::always_inline]] inline Pt point(uint idx){
   return Pt(idx / SZ, idx % SZ);
 }
 

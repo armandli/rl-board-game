@@ -36,6 +36,18 @@ struct OpenAlphaBeta : r::OthelloAlphaBetaAgent {
   using r::OthelloAlphaBetaAgent::OthelloAlphaBetaAgent;
 
   int pruned(uint64_t own, uint64_t opp, int depth){ return negamax(own, opp, depth, -INF, INF, false); }
+  static int leaf(uint64_t own, uint64_t opp){ return evaluate(own, opp, Game::legal_moves(own, opp)); }
+  // the leaf evaluation by its definition: square weights summed disc by disc
+  static int leaf_by_disc(uint64_t own, uint64_t opp){
+    int score = 0;
+    for (int sq = 0; sq < 64; ++sq){
+      if ((own >> sq) & 1) score += WEIGHTS[sq];
+      if ((opp >> sq) & 1) score -= WEIGHTS[sq];
+    }
+    int mobility = std::popcount(Game::legal_moves(own, opp)) - std::popcount(Game::legal_moves(opp, own));
+    int corners = std::popcount(own & CORNERS) - std::popcount(opp & CORNERS);
+    return score + 10 * mobility + 30 * corners;
+  }
 
   int minimax(uint64_t own, uint64_t opp, int depth, bool passed){
     uint64_t moves = Game::legal_moves(own, opp);
@@ -81,4 +93,13 @@ TEST(OthelloAlphaBetaAgent, DeeperSearchIsStronger){
   r::OthelloAlphaBetaAgent shallow(1, 2), deep(4, 3);
   EXPECT_GE(r::play_match<Game>(shallow, random, 20, 2, rng).score(), 0.8);
   EXPECT_GE(r::play_match<Game>(deep, shallow, 20, 2, rng).score(), 0.7);
+}
+
+TEST(OthelloAlphaBetaAgent, EvaluationMatchesSquareWeights){
+  std::mt19937_64 rng(8);
+  for (int i = 0; i < 20000; ++i){
+    uint64_t a = rng(), b = rng() & ~a;
+    if (i % 2) a &= rng();
+    ASSERT_EQ(OpenAlphaBeta::leaf(a, b), OpenAlphaBeta::leaf_by_disc(a, b)) << std::hex << a << " " << b;
+  }
 }
