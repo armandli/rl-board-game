@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <random>
 #include <vector>
@@ -67,11 +68,17 @@ struct TrainingBatch {
 // reanalyze); when state j+l's is older the first fresh one after it is used,
 // and without one the target is the final result. horizon 0 always uses the
 // final result, as MuZero does for board games.
+// draw_material > 0 shapes the final result of a drawn game by the material
+// left on the board (Encoder::final_material): player 0's result becomes
+// draw_material * tanh(material / 5), so self-play that mostly ends in draws
+// still learns that winning material is good. Keep it well below 1 so wins
+// stay worth more than any draw.
 struct ValueTargetConfig {
   int horizon = 0;
   int min_horizon = 1;
   int horizon_decay_steps = 500;
   int max_value_age = 1000;
+  float draw_material = 0.f;
 };
 
 // samples positions from a replay buffer and builds unrolled targets, each
@@ -156,7 +163,7 @@ struct BatchBuilder {
   // value target of non-terminal state j for its side to move; the caller
   // holds tr.policy_mutex
   float value_target(const Trajectory& tr, int j, int64_t step) const {
-    if (mValue.horizon <= 0) return (float)tr.value_target(j);
+    if (mValue.horizon <= 0) return final_value(tr, j);
     int64_t age = s::max<int64_t>(0, step - (int64_t)tr.model_version);
     int64_t shrink = age / s::max(1, mValue.horizon_decay_steps);
     int l = (int)s::max<int64_t>(s::max(1, mValue.min_horizon), mValue.horizon - shrink);
@@ -172,7 +179,16 @@ struct BatchBuilder {
       }
       rewards += tr.to_play[i] == tr.to_play[j] ? tr.rewards[i] : -tr.rewards[i];
     }
-    return (float)tr.value_target(j);
+    return final_value(tr, j);
+  }
+
+  // the final result for state j's side to move, drawn games shaped by
+  // material when draw_material is set
+  float final_value(const Trajectory& tr, int j) const {
+    int v = tr.value_target(j);
+    if (v != 0 or mValue.draw_material <= 0.f or tr.final_tokens.empty()) return (float)v;
+    float m = mValue.draw_material * s::tanh(mEncoder->final_material(tr.final_tokens.data()) / 5.f);
+    return tr.to_play[j] == 0 ? m : -m;
   }
 
 protected:

@@ -120,6 +120,17 @@ struct ChessEncoder : Encoder<ChessGame<R>> {
   int flip_token_class(int token_class) const override {
     return token_class == 0 ? 0 : token_class <= 6 ? token_class + 6 : token_class - 6;
   }
+  // pawn 1, knight 3, bishop 3, rook 5, queen 9
+  float final_material(const uint8_t* final_tokens) const override {
+    static constexpr int VALUE[7] = {0, 1, 3, 3, 5, 9, 0};
+    int m = 0;
+    for (int i = 0; i < Game::NUM_SQUARES; ++i){
+      int c = final_tokens[i];
+      if (c >= 1 and c <= 6) m += VALUE[c];
+      else if (c >= 7)       m -= VALUE[c - 6];
+    }
+    return (float)m;
+  }
 
   int num_symmetries() const override { return 1; }
   const s::vector<int>& token_map(int) const override { return mTokenMap; }
