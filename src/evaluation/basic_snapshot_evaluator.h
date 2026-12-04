@@ -41,6 +41,8 @@ struct EvaluatorConfig {
   int            rollout_simulations = 1000; // UCT random playout baseline, 0 disables
   // play the snapshots this many places back; 1 is the previous one
   s::vector<int> gauntlet = {1, 4};
+  // fixed weight files every snapshot also plays, named by file stem
+  s::vector<s::string> references;
 };
 
 // for every new snapshot plays the snapshots `gauntlet` places back, the
@@ -125,6 +127,16 @@ protected:
       int idx = (int)snapshots.size() - back;
       if (idx < 0) continue;
       const auto& [oname, ofile] = snapshots[idx];
+      mOpponent->load_weights(ofile);
+      NetworkAgent<Game> opponent(oname, mOpponent.get(), mMakeSearch, mConfig.simulations);
+      MatchResult r = play_match<Game>(current, opponent, mConfig.games, mConfig.opening_moves, mRng);
+      record(name, oname, r);
+      line << s::format(" vs {} {}-{}-{}", oname, r.wins, r.draws, r.losses);
+    }
+    for (const s::string& ofile : mConfig.references){
+      if (stop.load()) return;
+      s::string oname = sf::path(ofile).stem().string();
+      if (oname == name) continue;
       mOpponent->load_weights(ofile);
       NetworkAgent<Game> opponent(oname, mOpponent.get(), mMakeSearch, mConfig.simulations);
       MatchResult r = play_match<Game>(current, opponent, mConfig.games, mConfig.opening_moves, mRng);

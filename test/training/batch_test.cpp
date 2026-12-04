@@ -1,12 +1,15 @@
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <random>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include <chess.h>
 #include <othello_bitboard.h>
 
+#include <encoder/chess_encoder.h>
 #include <encoder/othello_encoder.h>
 #include <experience/fifo_replay_buffer.h>
 #include <training/batch.h>
@@ -224,4 +227,44 @@ TEST(BatchBuilder, BootstrapNeedsASearchedValueBeforeTheEnd){
   t->value_versions[10] = r::Trajectory::NO_VALUE;
   builder.fill(*t, 0, 0, 0, b, 1000);
   EXPECT_NEAR(expectation(b, 0), boot(*t, 0, 11), 1e-6);
+}
+
+TEST(BatchBuilder, DrawMaterialShapesOnlyDrawnChessGames){
+  r::ChessEncoder<r::CHESS_RULES> enc;
+  r::Trajectory t;
+  t.length = 2;
+  t.num_tokens = enc.num_tokens();
+  t.to_play = {0, 1, 0};
+  t.final_tokens.assign(enc.num_tokens(), 0);
+  // player 0: king and queen; player 1: king and pawn, so player 0 is 8 up
+  t.final_tokens[4] = 6;
+  t.final_tokens[3] = 5;
+  t.final_tokens[60] = 12;
+  t.final_tokens[52] = 7;
+  EXPECT_EQ(enc.final_material(t.final_tokens.data()), 8.f);
+
+  r::BatchBuilder<r::Chess> plain(&enc, 1, K, false);
+  EXPECT_EQ(plain.value_target(t, 0, 0), 0.f);
+
+  r::ValueTargetConfig vc;
+  vc.draw_material = 0.5f;
+  r::BatchBuilder<r::Chess> shaped(&enc, 1, K, false, vc);
+  float expected = 0.5f * std::tanh(8.f / 5.f);
+  EXPECT_FLOAT_EQ(shaped.value_target(t, 0, 0), expected);
+  EXPECT_FLOAT_EQ(shaped.value_target(t, 1, 0), -expected);
+
+  // decisive results are not shaped
+  t.outcome = -1;
+  EXPECT_EQ(shaped.value_target(t, 0, 0), -1.f);
+  EXPECT_EQ(shaped.value_target(t, 1, 0), 1.f);
+}
+
+TEST(BatchBuilder, DrawMaterialIsZeroWithoutMaterial){
+  Fixture f;
+  r::ValueTargetConfig vc;
+  vc.draw_material = 0.5f;
+  r::BatchBuilder<Game> shaped(&f.enc, 1, K, false, vc);
+  auto t = rt::random_trajectory(f.enc, f.rng);
+  t->outcome = 0;
+  EXPECT_EQ(shaped.value_target(*t, 0, 0), 0.f);
 }

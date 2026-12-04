@@ -113,6 +113,7 @@ inline CLI::Option_group* add_training_options(CLI::App& app, lt::TrainingConfig
   learn->add_option("--value-min-horizon", cfg.value.min_horizon, "Shortest bootstrap horizon, for the oldest games")->capture_default_str();
   learn->add_option("--value-horizon-decay", cfg.value.horizon_decay_steps, "Learner steps of game age per move the horizon shrinks")->capture_default_str();
   learn->add_option("--value-max-age", cfg.value.max_value_age, "Oldest search value, in learner steps, a target may bootstrap from")->capture_default_str();
+  learn->add_option("--draw-material", cfg.value.draw_material, "Drawn games score draw-material * tanh(material balance / 5) instead of 0, 0 disables")->capture_default_str();
   learn->add_flag("--bf16,!--no-bf16", cfg.learner.bf16, "bfloat16 autocast for training on CUDA")->default_str(bool_str(cfg.learner.bf16));
   learn->add_option("--optimizer", cfg.learner.optimizer, "muon or adamw")->check(CLI::IsMember({"muon", "adamw"}))->capture_default_str();
   learn->add_option("--lr", cfg.learner.learning_rate, "AdamW peak learning rate")->capture_default_str();
@@ -141,6 +142,7 @@ inline CLI::Option_group* add_training_options(CLI::App& app, lt::TrainingConfig
   ev->add_option("--eval-baseline-games", cfg.evaluator.baseline_games, "Games against each baseline")->capture_default_str();
   ev->add_option("--eval-rollout-simulations", cfg.evaluator.rollout_simulations, "UCT random playout baseline, 0 disables")->capture_default_str();
   ev->add_option("--eval-gauntlet", cfg.evaluator.gauntlet, "Older snapshots to play, counted back")->delimiter(',')->capture_default_str();
+  ev->add_option("--eval-reference", cfg.evaluator.references, "Weight files every snapshot also plays eval-games against, named by file stem")->delimiter(',')->capture_default_str();
   return ev;
 }
 
