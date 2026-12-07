@@ -16,7 +16,7 @@ if ! kill -0 "$PID" 2>/dev/null; then echo "TRAINER EXITED pid $PID"; tail -n 5 
 
 tail -n 0 -F "$LOG" 2>/dev/null \
   | grep --line-buffered -E '^\[eval\]|^\[train\] (stopping|checkpoint saved)|[Ee]rror|[Ee]xception|\bnan\b|NaN|terminate called|Segmentation|Killed|out of memory|Aborted' \
-  | cut -c1-300 &
+  | stdbuf -oL cut -c1-300 &
 TAILPID=$!
 trap 'kill $TAILPID 2>/dev/null; pkill -P $$ 2>/dev/null' EXIT
 while kill -0 "$PID" 2>/dev/null; do sleep 20; done
