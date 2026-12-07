@@ -107,6 +107,10 @@ struct MCGS : Search<Game> {
     mFinished = false;
     mForcedAction = -1;
     new_node(root);
+    // a game with hidden information: search a state the player to move
+    // cannot tell from the real one, not the real one (one determinization)
+    if constexpr (requires(Game& g, s::mt19937_64& rng){ g.determinize(0, rng); })
+      mNodes[0].state.determinize(root.to_play(), mRng);
 
     ActionList<Game::NUM_ACTIONS> legal;
     root.legal_actions(legal);
