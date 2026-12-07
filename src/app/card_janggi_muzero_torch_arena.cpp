@@ -30,6 +30,7 @@
 #include <evaluation/arena.h>
 #include <experience/binary_experience_store.h>
 #include <libtorch/model_inference.h>
+#include <search/ensemble_search.h>
 #include <search/mcgs.h>
 
 namespace s = std;
@@ -49,15 +50,19 @@ struct Network {
 };
 
 Network load_network(const s::string& file, const Enc& enc, const r::MCGSConfig& search, int games,
-                     int simulations, t::Device device){
+                     int simulations, t::Device device, int determinizations = 1){
   lt::TransformerMuZeroConfig cfg = lt::load_model_config(file);
   int64_t pool = 2 * ((int64_t)games * (simulations + 1) + 4096);
   Network n;
   n.inference = s::make_shared<lt::ModelInference>(cfg, device, device.is_cuda() ? t::kHalf : t::kFloat, pool);
   n.inference->load_weights(file);
   int latent = n.inference->latent_size();
-  auto make_search = [&enc, latent, search](uint64_t seed){
-    return s::unique_ptr<r::Search<Game>>(s::make_unique<r::MCGS<Game>>(&enc, latent, search, seed));
+  auto make_search = [&enc, latent, search, determinizations](uint64_t seed) -> s::unique_ptr<r::Search<Game>> {
+    if (determinizations <= 1) return s::make_unique<r::MCGS<Game>>(&enc, latent, search, seed);
+    s::vector<s::unique_ptr<r::Search<Game>>> parts;
+    for (int i = 0; i < determinizations; ++i)
+      parts.push_back(s::make_unique<r::MCGS<Game>>(&enc, latent, search, seed * 1000003ULL + i));
+    return s::make_unique<r::EnsembleSearch<Game>>(s::move(parts));
   };
   n.agent = s::make_unique<r::NetworkAgent<Game>>(sf::path(file).stem().string(), n.inference.get(), make_search,
                                                   simulations);
@@ -149,6 +154,7 @@ int main(int argc, char** argv){
   s::string device_name = "auto";
   s::string probe;
   bool observe = false, opponent_observe = false;
+  int determinizations = 1, opponent_determinizations = 1;
   size_t probe_positions = 50000;
 
   CLI::App app{"Card Janggi arena for LibTorch MuZero models"};
@@ -166,6 +172,10 @@ int main(int argc, char** argv){
   app.add_option("--csv", csv, "Append results to this CSV file");
   app.add_option("--device", device_name, "auto, cuda or cpu")->capture_default_str();
   app.add_flag("--observe", observe, "Networks evaluate every search node from its real state (MCGSConfig::observe)");
+  app.add_option("--determinizations", determinizations,
+                 "Networks split their simulations over this many searches, each with its own redrawing of the hidden cards")
+    ->capture_default_str();
+  app.add_option("--opponent-determinizations", opponent_determinizations, "The same for model: opponents")->capture_default_str();
   app.add_flag("--opponent-observe", opponent_observe, "The same for model: opponents");
   app.add_option("--value-probe", probe, "Instead of games: score the models' values on this experience directory");
   app.add_option("--probe-positions", probe_positions, "Recent positions the value probe reads")->capture_default_str();
@@ -201,7 +211,7 @@ int main(int argc, char** argv){
   for (const s::string& file : models){
     r::MCGSConfig msearch = search;
     msearch.observe = observe;
-    Network net = load_network(file, enc, msearch, games, simulations, device);
+    Network net = load_network(file, enc, msearch, games, simulations, device, determinizations);
     for (const s::string& spec : opponents){
       Network other;
       s::unique_ptr<r::Agent<Game>> baseline;
@@ -210,9 +220,10 @@ int main(int argc, char** argv){
         int sims = opponent_simulations > 0 ? opponent_simulations : simulations;
         r::MCGSConfig osearch = search;
         osearch.observe = opponent_observe;
-        other = load_network(spec.substr(6), enc, osearch, games, sims, device);
+        other = load_network(spec.substr(6), enc, osearch, games, sims, device, opponent_determinizations);
         if (spec.substr(6) == file)
-          other.agent->set_name(other.agent->name() + s::format("@{}{}", sims, opponent_observe ? "obs" : ""));
+          other.agent->set_name(other.agent->name() + s::format("@{}{}x{}", sims, opponent_observe ? "obs" : "",
+                                                                opponent_determinizations));
         opponent = other.agent.get();
       } else {
         baseline = make_baseline(spec, rng());

@@ -12,6 +12,7 @@
 #include <encoder/othello_encoder.h>
 #include <evaluation/agents.h>
 #include <evaluation/arena.h>
+#include <search/ensemble_search.h>
 #include <search/mcgs.h>
 
 #include <common/tictactoe.h>
@@ -280,4 +281,22 @@ TEST(MCGS, ObserveUsesOnlyInitialInference){
     run(search, model);
     EXPECT_EQ(search.result(0.f).action, 2) << root_name(root);
   }
+}
+
+// the ensemble splits the budget, averages the policies and votes
+TEST(EnsembleSearch, SplitsBudgetAndCombines){
+  rt::TicTacToeEncoder enc;
+  rt::TicTacToeTrueModel model;
+  std::vector<std::unique_ptr<r::Search<TTT>>> parts;
+  for (int i = 0; i < 3; ++i)
+    parts.push_back(std::make_unique<r::MCGS<TTT>>(&enc, model.latent_size(), config(r::MCGSConfig::Root::Gumbel), 10 + i));
+  r::EnsembleSearch<TTT> search(std::move(parts));
+  search.start(play({0, 3, 1, 4}), 100, false);
+  run(search, model);
+  r::SearchResult res = search.result(0.f);
+  EXPECT_EQ(res.action, 2);
+  EXPECT_EQ(res.simulations, 100);
+  float sum = 0.f;
+  for (float p : res.policy) sum += p;
+  EXPECT_NEAR(sum, 1.f, 1e-4);
 }
