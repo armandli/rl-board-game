@@ -36,6 +36,12 @@ struct MCGSConfig {
   float dirichlet_fraction = 0.25f;
   // merge nodes reached by different move orders
   bool  transpositions = true;
+  // evaluate every new node from its real state with the representation
+  // network (AlphaZero style) instead of the dynamics network from its
+  // parent's latent: values deeper than the learned dynamics was trained to
+  // unroll stay grounded. The real state is known here (determinized at the
+  // root for games with hidden information).
+  bool  observe = false;
 };
 
 // for each of num_simulations simulations, the visit count the root action
@@ -280,10 +286,16 @@ protected:
           return false;
         }
         if (mConfig.transpositions) mTable.emplace(h, c);
-        const Node& parent = mNodes[n];
-        mRequest = requests.add_recurrent(mLatents.data() + (size_t)parent.latent * mLatentSize, mEdges[e].action);
+        if (mConfig.observe){
+          mEncoder->encode(mNodes[c].state, mObservation.data());
+          mRequest = requests.add_initial(mObservation.data());
+          mPendingInitial = true;
+        } else {
+          const Node& parent = mNodes[n];
+          mRequest = requests.add_recurrent(mLatents.data() + (size_t)parent.latent * mLatentSize, mEdges[e].action);
+          mPendingInitial = false;
+        }
         mPendingNode = c;
-        mPendingInitial = false;
         return true;
       }
       const Node& child = mNodes[mEdges[e].child];

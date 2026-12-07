@@ -100,6 +100,7 @@ inline CLI::Option_group* add_training_options(CLI::App& app, lt::TrainingConfig
   search->add_option("--dirichlet-alpha", cfg.search.dirichlet_alpha, "PUCT root noise")->capture_default_str();
   search->add_option("--dirichlet-fraction", cfg.search.dirichlet_fraction, "PUCT root noise weight")->capture_default_str();
   search->add_flag("--transpositions,!--no-transpositions", cfg.search.transpositions, "Graph search: share transposed positions")->default_str(bool_str(cfg.search.transpositions));
+  search->add_flag("--observe,!--no-observe", cfg.search.observe, "Evaluate every node from its real state with the representation network instead of the dynamics network")->default_str(bool_str(cfg.search.observe));
 
   auto* learn = app.add_option_group("Learner");
   learn->add_option("--batch-size", cfg.batch_size, "Positions per training step")->capture_default_str();

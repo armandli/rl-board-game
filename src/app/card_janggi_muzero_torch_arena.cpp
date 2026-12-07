@@ -28,6 +28,7 @@
 #include <encoder/card_janggi_encoder.h>
 #include <evaluation/agents.h>
 #include <evaluation/arena.h>
+#include <experience/binary_experience_store.h>
 #include <libtorch/model_inference.h>
 #include <search/mcgs.h>
 
@@ -71,6 +72,61 @@ s::unique_ptr<r::Agent<Game>> make_baseline(const s::string& spec, uint64_t seed
   throw s::invalid_argument("unknown opponent " + spec);
 }
 
+// how well a model's value predicts the outcome of recorded games, by the
+// number of actions left until the game ends: mean squared error to the
+// outcome of the side to move and how often the sign is right
+void value_probe(const s::string& file, const s::string& experience, size_t positions, t::Device device){
+  lt::TransformerMuZeroConfig cfg = lt::load_model_config(file);
+  lt::ModelInference inference(cfg, device, device.is_cuda() ? t::kHalf : t::kFloat, 0);
+  inference.load_weights(file);
+  r::BinaryExperienceStore store(experience);
+  auto trajectories = store.load_recent(positions);
+  constexpr int BUCKETS = 6;
+  const int edges[BUCKETS] = {1, 3, 7, 15, 31, 1 << 30};
+  double se[BUCKETS] = {}, right[BUCKETS] = {}, n[BUCKETS] = {}, prior_se[BUCKETS] = {};
+  r::InferenceRequests req;
+  req.observation_size = inference.observation_size();
+  req.latent_size = inference.latent_size();
+  r::InferenceResults res;
+  s::vector<s::pair<int, float>> pending;  // bucket, target
+  auto flush = [&]{
+    if (pending.empty()) return;
+    inference.infer(req, res);
+    for (size_t i = 0; i < pending.size(); ++i){
+      auto [b, z] = pending[i];
+      float v = res.values[res.initial_index((int)i)];
+      se[b] += (v - z) * (v - z);
+      prior_se[b] += z * z;
+      right[b] += (v > 0) == (z > 0);
+      n[b] += 1;
+    }
+    req.clear();
+    pending.clear();
+  };
+  for (const auto& tr : trajectories){
+    if (tr->outcome == 0) continue;
+    for (int t = 0; t < tr->length; ++t){
+      int left = tr->length - t;
+      int b = 0;
+      while (left > edges[b]) ++b;
+      float z = tr->to_play[t] == 0 ? tr->outcome : -tr->outcome;
+      req.add_initial(tr->features.data() + (size_t)t * req.observation_size);
+      pending.emplace_back(b, z);
+      if (pending.size() == 2048) flush();
+    }
+  }
+  flush();
+  s::cout << s::format("value probe of {} on {} positions of {}", sf::path(file).stem().string(),
+                       (long)(n[0] + n[1] + n[2] + n[3] + n[4] + n[5]), experience) << s::endl;
+  s::cout << "actions left   positions   mse    (mse of 0)  sign right" << s::endl;
+  for (int b = 0; b < BUCKETS; ++b){
+    if (n[b] == 0) continue;
+    s::string range = b + 1 < BUCKETS ? s::format("{}..{}", b ? edges[b - 1] + 1 : 1, edges[b]) : s::format("{}+", edges[b - 1] + 1);
+    s::cout << s::format("{:<12} {:>10.0f}   {:.3f}   ({:.3f})     {:.3f}", range, n[b], se[b] / n[b], prior_se[b] / n[b],
+                         right[b] / n[b]) << s::endl;
+  }
+}
+
 double elo_diff(double score, int games){
   // half a game of slack keeps a perfect score finite
   double sc = s::clamp(score, 0.5 / games, 1. - 0.5 / games);
@@ -91,6 +147,9 @@ int main(int argc, char** argv){
   uint64_t seed = 1;
   s::string csv;
   s::string device_name = "auto";
+  s::string probe;
+  bool observe = false, opponent_observe = false;
+  size_t probe_positions = 50000;
 
   CLI::App app{"Card Janggi arena for LibTorch MuZero models"};
   app.add_option("--model", models, "Model files to rate")->delimiter(',');
@@ -106,6 +165,10 @@ int main(int argc, char** argv){
   app.add_option("--seed", seed)->capture_default_str();
   app.add_option("--csv", csv, "Append results to this CSV file");
   app.add_option("--device", device_name, "auto, cuda or cpu")->capture_default_str();
+  app.add_flag("--observe", observe, "Networks evaluate every search node from its real state (MCGSConfig::observe)");
+  app.add_flag("--opponent-observe", opponent_observe, "The same for model: opponents");
+  app.add_option("--value-probe", probe, "Instead of games: score the models' values on this experience directory");
+  app.add_option("--probe-positions", probe_positions, "Recent positions the value probe reads")->capture_default_str();
   CLI11_PARSE(app, argc, argv);
 
   if (not snapshots.empty()){
@@ -123,6 +186,10 @@ int main(int argc, char** argv){
   }
 
   t::Device device = lt::parse_device(device_name);
+  if (not probe.empty()){
+    for (const s::string& file : models) value_probe(file, probe, probe_positions, device);
+    return 0;
+  }
   Enc enc;
   r::MCGSConfig search;
   s::mt19937_64 rng(seed);
@@ -132,15 +199,20 @@ int main(int argc, char** argv){
   if (header) out << "model,opponent,games,simulations,wins,draws,losses,score,elo_diff\n";
 
   for (const s::string& file : models){
-    Network net = load_network(file, enc, search, games, simulations, device);
+    r::MCGSConfig msearch = search;
+    msearch.observe = observe;
+    Network net = load_network(file, enc, msearch, games, simulations, device);
     for (const s::string& spec : opponents){
       Network other;
       s::unique_ptr<r::Agent<Game>> baseline;
       r::Agent<Game>* opponent = nullptr;
       if (spec.starts_with("model:")){
         int sims = opponent_simulations > 0 ? opponent_simulations : simulations;
-        other = load_network(spec.substr(6), enc, search, games, sims, device);
-        if (spec.substr(6) == file) other.agent->set_name(other.agent->name() + s::format("@{}", sims));
+        r::MCGSConfig osearch = search;
+        osearch.observe = opponent_observe;
+        other = load_network(spec.substr(6), enc, osearch, games, sims, device);
+        if (spec.substr(6) == file)
+          other.agent->set_name(other.agent->name() + s::format("@{}{}", sims, opponent_observe ? "obs" : ""));
         opponent = other.agent.get();
       } else {
         baseline = make_baseline(spec, rng());

@@ -249,3 +249,35 @@ TEST(MCGS, MoreSimulationsPlayStronger){
     EXPECT_GT(r::play_match<Othello>(strong, weak, 20, 4, rng).score(), 0.6) << strong.name();
   }
 }
+
+// observe evaluates every node from its real state: only initial requests,
+// and with the true model the search still finds wins and blocks
+TEST(MCGS, ObserveUsesOnlyInitialInference){
+  rt::TicTacToeEncoder enc;
+  for (auto root : ROOTS){
+    rt::TicTacToeTrueModel model;
+    r::MCGSConfig c = config(root);
+    c.observe = true;
+    r::MCGS<TTT> search(&enc, model.latent_size(), c, 3);
+    search.start(play({0, 3, 1, 4}), 64, false);
+    r::InferenceRequests req;
+    req.observation_size = model.observation_size();
+    req.latent_size = model.latent_size();
+    r::InferenceResults res;
+    int requests = 0;
+    while (true){
+      req.clear();
+      if (not search.step(req)) break;
+      EXPECT_EQ(req.num_recurrent(), 0);
+      EXPECT_EQ(req.num_initial(), 1);
+      model.infer(req, res);
+      search.receive(res);
+      ++requests;
+    }
+    EXPECT_GT(requests, 1) << root_name(root);
+    EXPECT_EQ(search.result(0.f).action, 2) << root_name(root);
+    search.start(play({0, 3, 1}), 64, false);
+    run(search, model);
+    EXPECT_EQ(search.result(0.f).action, 2) << root_name(root);
+  }
+}
