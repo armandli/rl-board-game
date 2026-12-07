@@ -155,6 +155,13 @@ set_property(TARGET wall_go_v2_bench PROPERTY CXX_STANDARD 26)
 
 target_link_libraries(wall_go_v2_bench util game CLI11::CLI11)
 
+# Card Janggi random game benchmark
+add_executable(card_janggi_bench card_janggi_bench.cpp)
+
+set_property(TARGET card_janggi_bench PROPERTY CXX_STANDARD 26)
+
+target_link_libraries(card_janggi_bench util game CLI11::CLI11)
+
 # deepen a LibTorch MuZero model with identity initialized blocks
 if(TARGET rlbg_libtorch)
   add_executable(muzero_torch_grow muzero_torch_grow.cpp)
