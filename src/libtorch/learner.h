@@ -35,6 +35,11 @@ struct LearnerConfig {
   // optimizer state stay float32
   bool      bf16 = true;
   double    dynamics_gradient_scale = 0.5;
+  // exponential moving average of the weights, updated every step; when > 0
+  // the average is what self-play, reanalyze and snapshots use (Polyak
+  // averaging, which also averages the policy in games that cycle), while
+  // the optimizer keeps training the raw weights. 0 disables it.
+  double    ema_decay = 0.;
 
   double    policy_weight = 1.0;
   double    value_weight = 1.0;
@@ -93,6 +98,10 @@ struct Learner {
   void save_weights(const s::string& file);
   // a copy of the current weights in dtype, complete when this returns
   TransformerMuZero copy_model(t::ScalarType dtype);
+  // the weights that copy_model and save_weights give: the average when
+  // ema_decay > 0, else the trained weights
+  TransformerMuZero& published(){ return has_ema() ? mEma : mModel; }
+  bool has_ema() const { return not mEma.is_empty(); }
 
 protected:
   TransformerMuZero              mModel;
@@ -102,6 +111,9 @@ protected:
   s::unique_ptr<t::optim::AdamW> mAdam;
   s::unique_ptr<Muon>            mMuon;
   int64_t                        mStep = 0;
+  TransformerMuZero              mEma{nullptr};
+  // (average, trained) parameter pairs
+  s::vector<s::pair<t::Tensor, t::Tensor>> mEmaPairs;
 };
 
 }  // namespace rlbg::libtorch

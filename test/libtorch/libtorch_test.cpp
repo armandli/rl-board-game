@@ -280,6 +280,54 @@ TEST(Learner, TrainsWithoutUnroll){
   EXPECT_EQ(st.reward, 0.);
 }
 
+// with ema_decay the published weights are the moving average: each step
+// moves them (1 - decay) of the way to the trained weights, and a checkpoint
+// keeps both
+TEST(Learner, MovingAverageOfWeights){
+  rt::TempDir dir;
+  r::OthelloEncoder enc;
+  std::mt19937_64 rng(8);
+  r::FifoReplayBuffer replay(100000);
+  for (int i = 0; i < 5; ++i) replay.add(rt::random_trajectory(enc, rng));
+  r::BatchBuilder<Game> builder(&enc, 8, 2, true);
+  r::TrainingBatch batch;
+  builder.build(replay, rng, batch);
+  lt::LearnerConfig lc;
+  lc.warmup_steps = 1;
+  lc.ema_decay = 0.75;
+  t::manual_seed(2);
+  lt::Learner learner(tiny_config(enc), lc, t::kCPU);
+  t::Tensor w0 = learner.model()->value_head->parameters()[0].detach().clone();
+  EXPECT_TRUE(learner.published()->value_head->parameters()[0].equal(w0));
+  learner.train_step(batch);
+  t::Tensor w1 = learner.model()->value_head->parameters()[0].detach().clone();
+  t::Tensor avg = learner.published()->value_head->parameters()[0].detach();
+  EXPECT_FALSE(w1.equal(w0));
+  EXPECT_TRUE(avg.allclose(0.75 * w0 + 0.25 * w1, 1e-5, 1e-6));
+
+  for (int i = 0; i < 3; ++i) learner.train_step(batch);
+  learner.save_weights((dir / "w.pt").string());
+  lt::TransformerMuZero saved = lt::load_model((dir / "w.pt").string(), t::kCPU);
+  EXPECT_TRUE(saved->value_head->parameters()[0].equal(learner.published()->value_head->parameters()[0]));
+  EXPECT_FALSE(saved->value_head->parameters()[0].equal(learner.model()->value_head->parameters()[0]));
+
+  learner.save_checkpoint((dir / "ckpt").string());
+  lt::Learner restored(tiny_config(enc), lc, t::kCPU);
+  ASSERT_TRUE(restored.load_checkpoint((dir / "ckpt").string()));
+  EXPECT_TRUE(restored.published()->value_head->parameters()[0].equal(learner.published()->value_head->parameters()[0]));
+  EXPECT_TRUE(restored.model()->value_head->parameters()[0].equal(learner.model()->value_head->parameters()[0]));
+
+  // a checkpoint without an average starts it at the trained weights
+  lt::LearnerConfig plain = lc;
+  plain.ema_decay = 0.;
+  lt::Learner without(tiny_config(enc), plain, t::kCPU);
+  without.train_step(batch);
+  without.save_checkpoint((dir / "plain").string());
+  lt::Learner adopted(tiny_config(enc), lc, t::kCPU);
+  ASSERT_TRUE(adopted.load_checkpoint((dir / "plain").string()));
+  EXPECT_TRUE(adopted.published()->value_head->parameters()[0].equal(without.model()->value_head->parameters()[0]));
+}
+
 TEST(Learner, ScheduleWarmsUpThenDecays){
   r::OthelloEncoder enc;
   lt::LearnerConfig lc;
