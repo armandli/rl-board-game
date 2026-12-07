@@ -6,6 +6,7 @@ rlbg_add_test(game_test
     connectx_test.cpp
     wall_go_v1_test.cpp
     wall_go_v2_test.cpp
+    card_janggi_test.cpp
     chess_test.cpp
     classic_search_test.cpp
   LIBS util game
