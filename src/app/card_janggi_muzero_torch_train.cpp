@@ -13,6 +13,9 @@
 
 #include <encoder/card_janggi_encoder.h>
 
+#include <evaluation/agents.h>
+#include <evaluation/basic_snapshot_evaluator.h>
+
 #include "muzero_torch_train_cli.h"
 
 namespace s = std;
@@ -77,6 +80,7 @@ int main(int argc, char** argv){
   s::string root;
   s::string rules = "any-piece";
   bool print_config = false;
+  int strong_rollout = 0;
 
   CLI::App app{"MuZero training for Card Janggi on LibTorch with Monte-Carlo graph search"};
   ra::add_training_options(app, cfg, root, print_config);
@@ -85,9 +89,21 @@ int main(int argc, char** argv){
                  "king: only the king does")
     ->check(CLI::IsMember({"any-piece", "king"}))->capture_default_str();
 
+  app.add_option("--strong-rollout", strong_rollout,
+                 "Simulations of a second UCT random playout baseline every snapshot also plays, "
+                 "a yardstick once mcts_rollout is beaten; 0 for none")->capture_default_str();
+
   CLI11_PARSE(app, argc, argv);
 
+  auto setup = [&]<typename Game>(){
+    return [strong_rollout](r::BasicSnapshotEvaluator<Game>& ev){
+      if (strong_rollout > 0)
+        ev.add_baseline([strong_rollout](uint64_t seed){ return s::make_unique<r::RolloutMCTSAgent<Game>>(strong_rollout, seed); });
+    };
+  };
   if (rules == "king")
-    return ra::run_training<r::CardJanggiKingGoalMuZero>(app, cfg, root, print_config, king_encoder);
-  return ra::run_training<r::CardJanggiMuZero>(app, cfg, root, print_config, encoder);
+    return ra::run_training<r::CardJanggiKingGoalMuZero>(app, cfg, root, print_config, king_encoder,
+                                                         setup.template operator()<r::CardJanggiKingGoalMuZero>());
+  return ra::run_training<r::CardJanggiMuZero>(app, cfg, root, print_config, encoder,
+                                               setup.template operator()<r::CardJanggiMuZero>());
 }
