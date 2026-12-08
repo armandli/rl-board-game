@@ -86,6 +86,9 @@ protected:
     if (root_legal.size == 1) return root_legal[0];
     mNodes.clear();
     mNodes.push_back(Node{root});
+    // a game with hidden information: search one determinization (see MCGS)
+    if constexpr (requires(Game& g, s::mt19937_64& rng){ g.determinize(0, rng); })
+      mNodes[0].state.determinize(root.to_play(), mRng);
     s::vector<int> path;
     for (int it = 0; it < mSimulations; ++it){
       path.clear();

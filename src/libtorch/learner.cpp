@@ -119,6 +119,14 @@ Learner::Learner(const TransformerMuZeroConfig& model, const LearnerConfig& conf
   groups.emplace_back(no_decay, adamw(0.));
   mAdam = s::make_unique<t::optim::AdamW>(groups);
   if (not muon.empty()) mMuon = s::make_unique<Muon>(muon, 0.95, config.weight_decay);
+  if (config.ema_decay > 0.){
+    if (config.ema_decay >= 1.) throw s::invalid_argument("ema_decay must be below 1");
+    mEma = TransformerMuZero(model);
+    mEma->to(device);
+    copy_weights(mEma, mModel);
+    auto trained = mModel->named_parameters(true);
+    for (const auto& item : mEma->named_parameters(true)) mEmaPairs.emplace_back(item.value(), trained[item.key()]);
+  }
 }
 
 double Learner::schedule(int64_t step) const {
@@ -215,6 +223,10 @@ LearnerStats Learner::train_step(const TrainingBatch& batch){
   mAdam->step();
   if (mMuon) mMuon->step(c.muon_learning_rate * mult);
   ++mStep;
+  if (has_ema()){
+    t::NoGradGuard no_grad;
+    for (auto& [avg, w] : mEmaPairs) avg.lerp_(w, 1. - c.ema_decay);
+  }
 
   t::Tensor all = t::stack({loss, lp, lv, lr_, lc, lg, lo}).to(t::kCPU, t::kFloat);
   const float* v = all.data_ptr<float>();
@@ -235,14 +247,14 @@ LearnerStats Learner::train_step(const TrainingBatch& batch){
 void Learner::save_weights(const s::string& file){
   DeviceStream::Scope scope(mStream);
   mStream.synchronize();
-  write_atomically(file, [&](const s::string& p){ save_model(mModel, p); });
+  write_atomically(file, [&](const s::string& p){ save_model(published(), p); });
 }
 
 TransformerMuZero Learner::copy_model(t::ScalarType dtype){
   DeviceStream::Scope scope(mStream);
   TransformerMuZero copy(mModel->config);
   copy->to(mDevice, dtype);
-  copy_weights(copy, mModel);
+  copy_weights(copy, published());
   mStream.synchronize();
   return copy;
 }
@@ -253,6 +265,7 @@ void Learner::save_checkpoint(const s::string& dir){
   sf::path d(dir);
   sf::create_directories(d);
   write_atomically(d / "model.pt", [&](const s::string& p){ save_model(mModel, p); });
+  if (has_ema()) write_atomically(d / "ema.pt", [&](const s::string& p){ save_model(mEma, p); });
   write_atomically(d / "optimizer.pt", [&](const s::string& p){
     t::serialize::OutputArchive archive;
     t::serialize::OutputArchive adam;
@@ -274,6 +287,15 @@ bool Learner::load_checkpoint(const s::string& dir){
   DeviceStream::Scope scope(mStream);
   TransformerMuZero loaded = load_model((d / "model.pt").string(), t::kCPU);
   copy_weights(mModel, loaded);
+  if (has_ema()){
+    // a checkpoint from a run without the average starts it at the weights
+    if (sf::exists(d / "ema.pt")){
+      TransformerMuZero ema = load_model((d / "ema.pt").string(), t::kCPU);
+      copy_weights(mEma, ema);
+    } else {
+      copy_weights(mEma, mModel);
+    }
+  }
   if (sf::exists(d / "optimizer.pt")){
     t::serialize::InputArchive archive;
     archive.load_from((d / "optimizer.pt").string(), mDevice);

@@ -87,6 +87,7 @@ Go up one rung at a time, unless the diagnosis points straight at a higher rung.
 Snapshots (`snapshots/step_*.pt`) hold model weights only. To continue from one:
 1. Make a new data dir, `D2`.
 2. Copy the snapshot to `D2/checkpoint/model.pt`, and write its step into `D2/checkpoint/learner.txt` (copy the original `learner.txt`, then set the step).
+   Write `D2/checkpoint/loop.txt` as step × batch size / sample reuse (for example 36000 × 256 / 4 = 2304000). Do **not** copy the original `loop.txt`: it counts the positions played up to the later step, and the sample-ratio throttle then pauses self-play until the learner catches up, so the run trains on stale replay only (`games 0`, `nn 0 pos/s` in the log). Check the first progress lines for rising `games`.
 3. Optionally copy `experience/` to keep the replay data.
 4. Launch on `D2`. The optimizer restarts, so give it a warm-up (`--warmup-steps 500`).
 5. Record `D2` and its parent in the journal. Its new snapshots are rated against `D2`'s own history only, so compare across data dirs with baseline scores (and the othello arena).
