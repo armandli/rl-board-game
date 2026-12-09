@@ -1,5 +1,8 @@
 BUILD_DIR  ?= build
 BUILD_TYPE ?= Release
+# compile jobs: each takes up to about 1.5 GB of RAM, so an uncapped build (one
+# job per core) can exhaust memory; use JOBS=2 while a trainer is running
+JOBS       ?= 4
 
 # CMake only enables C++26 for g++ >= 14 / clang++ >= 17; pick the first one available
 CXX_CANDIDATES := g++-16 g++-15 g++-14 clang++-23 clang++-22 clang++-21 clang++-20 clang++-19 clang++-18
@@ -18,7 +21,7 @@ endif
 .PHONY: all configure rebuild clean test
 
 all: $(BUILD_DIR)/CMakeCache.txt
-	cmake --build $(BUILD_DIR) --parallel
+	cmake --build $(BUILD_DIR) --parallel $(JOBS)
 
 configure $(BUILD_DIR)/CMakeCache.txt:
 	cmake -S . -B $(BUILD_DIR) \

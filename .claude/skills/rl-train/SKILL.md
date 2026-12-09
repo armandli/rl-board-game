@@ -70,13 +70,13 @@ The script runs the trainer detached (it survives this session), logs to `DATA_D
 
 ## Step 4: Monitor and decide (loop until the deadline)
 
-1. Load the `Monitor` tool (ToolSearch `select:Monitor`) and arm it with `bash SK/watch.sh <DATA_DIR>`, `timeout_ms: 1800000`. It emits `[eval]` results, error lines and `TRAINER EXITED`. Re-arm it every time it expires.
+1. Load the `Monitor` tool (ToolSearch `select:Monitor`) and arm it with `bash SK/watch.sh <DATA_DIR>`, `timeout_ms: 1800000`. It emits `[eval]` results, error lines, `LOW MEMORY`, `TRAINER STALLED` and `TRAINER EXITED`. On `LOW MEMORY`, stop whatever side job (build, arena) is using the memory; on `TRAINER STALLED`, check memory and the GPU, then stop.sh and relaunch. Re-arm it every time it expires.
 2. At every snapshot evaluation, and at least every 30 minutes, run `scripts/muzero_torch_monitor.sh <DATA_DIR>` and classify the run:
    - **improving**: a new best Elo, or baseline scores rising. Keep the recipe, and keep preparing the next idea on the side.
    - **unhealthy**: NaN or diverging loss, a crash, GPU out-of-memory, or `TRAINER EXITED` before the deadline. Act now (playbook section 1).
    - **plateau**: see the playbook's definition. Choose the next change with the playbook's ladder and time rules.
    - **regressing**: Elo more than 100 below the best for 2 snapshots in a row. Revert to the best snapshot (playbook section 5), then change the recipe.
-3. To apply a change: if it touches code, build and test it in `build/exp` (`make BUILD_DIR=build/exp`, then ctest there) without touching the running binary. Commit it on branch `rl-train/<game>-<yyyymmdd>`. Then run `bash SK/stop.sh <DATA_DIR>`, switch the binary over, and relaunch with the minutes left. Record the change, why you made it, its cost and the result to expect in the journal **before** relaunching.
+3. To apply a change: if it touches code, build and test it in `build/exp` without touching the running binary, with at most 2 compile jobs and the compiler first in line for the OOM killer: `choom -n 1000 -- nice make BUILD_DIR=build/exp JOBS=2`, then ctest there. **Never build uncapped while a trainer runs**: on 2026-12-08 a build with one job per core (about 1.4 GB each) next to the trainer exhausted the 16 GB WSL VM, froze the trainer, and the OOM killer took WSL down. Commit it on branch `rl-train/<game>-<yyyymmdd>`. Then run `bash SK/stop.sh <DATA_DIR>`, switch the binary over, and relaunch with the minutes left. Record the change, why you made it, its cost and the result to expect in the journal **before** relaunching.
 4. Judge every change against the incumbent. After the change has had a fair test (at least 2 snapshots, or 45 minutes), mark it kept or reverted in the journal.
 
 For diagnosis signals, the escalation ladder, the levers this repo offers (with their flags) and the time rules, see [references/improvement-playbook.md](references/improvement-playbook.md). Read it at the first plateau, or earlier if the run is unhealthy.
