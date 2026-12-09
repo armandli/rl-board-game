@@ -9,6 +9,8 @@
 
 #include <othello_bitboard.h>
 
+#include <card_janggi_muzero.h>
+#include <encoder/card_janggi_encoder.h>
 #include <encoder/othello_encoder.h>
 #include <evaluation/agents.h>
 #include <evaluation/arena.h>
@@ -280,6 +282,75 @@ TEST(MCGS, ObserveUsesOnlyInitialInference){
     search.start(play({0, 3, 1}), 64, false);
     run(search, model);
     EXPECT_EQ(search.result(0.f).action, 2) << root_name(root);
+  }
+}
+
+// a stub network for Card Janggi: prefers lower cards (logit -k for card k)
+// and gives each observation a value from a hash of it, so the search has
+// value differences to chase
+struct CardJanggiStub : r::Inference {
+  int obs_size;
+  explicit CardJanggiStub(int obs) : obs_size(obs) {}
+  void infer(const r::InferenceRequests& req, r::InferenceResults& res) override {
+    int n = req.num_initial() + req.num_recurrent();
+    res.num_initial = req.num_initial();
+    res.latent_size = 1;
+    res.num_actions = r::CardJanggiMuZero::NUM_ACTIONS;
+    res.latents.assign(n, r::latent_t{});
+    res.policy_logits.assign((size_t)n * res.num_actions, 0.f);
+    res.values.assign(n, 0.f);
+    res.rewards.assign(n, 0.f);
+    for (int i = 0; i < n; ++i){
+      for (int k = 0; k < r::CardJanggiMuZero::NUM_CARDS; ++k)
+        res.policy_logits[(size_t)i * res.num_actions + r::CardJanggiMuZero::FIRST_CARD + k] = -(float)k;
+      if (i < req.num_initial()){
+        uint64_t h = 1469598103934665603ULL;
+        const uint8_t* o = req.features.data() + (size_t)i * obs_size;
+        for (int j = 0; j < obs_size; ++j) h = (h ^ ((uint64_t)o[j] << 16 | (uint64_t)j)) * 1099511628211ULL;
+        res.values[i] = (float)((h >> 11) % 2001) / 1000.f - 1.f;
+      }
+    }
+  }
+  int observation_size() const override { return obs_size; }
+  int latent_size() const override { return 1; }
+  int num_actions() const override { return r::CardJanggiMuZero::NUM_ACTIONS; }
+};
+
+// with secret_prior the opponent's order picks below the root keep their
+// visits in proportion to the prior; without it they chase the values
+TEST(MCGS, SecretPriorMakesOpponentOrdersChanceNodes){
+  using CJ = r::CardJanggiMuZero;
+  r::CardJanggiEncoder<> enc;
+  CardJanggiStub model(enc.observation_size());
+  CJ root;
+  // player 0 has picked 3 of its 4 cards: one pick left, then player 1 orders
+  for (int k = 0; k < 3; ++k) root.apply(CJ::FIRST_CARD + k);
+  ASSERT_EQ(root.to_play(), 0);
+  CJ next = root;
+  next.apply(CJ::FIRST_CARD + 3);
+  ASSERT_EQ(next.to_play(), 1);
+  ASSERT_TRUE(next.secret_choice());
+  ASSERT_FALSE(root.secret_choice() and root.to_play() != 0);
+
+  double prior[CJ::NUM_CARDS], z = 0.;
+  for (int k = 0; k < CJ::NUM_CARDS; ++k) z += prior[k] = std::exp(-(double)k);
+  for (bool secret : {true, false}){
+    r::MCGSConfig c = config(r::MCGSConfig::Root::Gumbel);
+    c.observe = true;
+    c.secret_prior = secret;
+    r::MCGS<CJ> search(&enc, model.latent_size(), c, 5);
+    search.start(root, 400, false);
+    run(search, model);
+    auto visits = search.edge_visits({CJ::FIRST_CARD + 3});
+    ASSERT_EQ(visits.size(), (size_t)CJ::NUM_CARDS);
+    int total = 0;
+    for (auto [a, v] : visits) total += v;
+    ASSERT_GT(total, 50);
+    double worst = 0.;
+    for (auto [a, v] : visits)
+      worst = std::max(worst, std::abs(v - total * prior[a - CJ::FIRST_CARD] / z));
+    if (secret) EXPECT_LE(worst, 1.5) << total;
+    else EXPECT_GT(worst, 1.5) << total;
   }
 }
 

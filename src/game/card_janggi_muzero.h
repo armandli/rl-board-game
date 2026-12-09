@@ -53,6 +53,8 @@ struct CardJanggiMuZeroGame {
     if (mGame.phase() == Inner::Phase::Order) return Step::Order;
     return mSelected < 0 ? Step::Select : Step::Move;
   }
+  // a choice the other player does not see: picking the cards of an order
+  bool secret_choice() const { return not mGame.is_terminal() and step() == Step::Order; }
   // board cell of the selected piece, -1 for none
   int selected() const { return mSelected; }
   // cards of the order being set picked so far, and the picks

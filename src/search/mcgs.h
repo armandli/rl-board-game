@@ -42,6 +42,12 @@ struct MCGSConfig {
   // unroll stay grounded. The real state is known here (determinized at the
   // root for games with hidden information).
   bool  observe = false;
+  // games with hidden information (Game::secret_choice()): below the root, a
+  // secret choice of a player other than the one to move at the root (a
+  // hidden card order) is a chance node over the network's prior, its visits
+  // kept in proportion to the prior, instead of a best response that sees
+  // the root player's hidden cards in the searched state
+  bool  secret_prior = false;
 };
 
 // for each of num_simulations simulations, the visit count the root action
@@ -155,6 +161,27 @@ struct MCGS : Search<Game> {
   }
 
   bool finished() const override { return mFinished; }
+
+  // visits of the edges of the node reached from the root by actions, in
+  // edge order, with their actions; empty if that node was not reached
+  s::vector<s::pair<int, int>> edge_visits(const s::vector<int>& actions) const {
+    int n = 0;
+    for (int a : actions){
+      int next = -1;
+      for (int i = 0; i < mNodes[n].edge_count; ++i){
+        const Edge& e = mEdges[mNodes[n].edge_begin + i];
+        if (e.action == a) next = e.child;
+      }
+      if (next < 0) return {};
+      n = next;
+    }
+    s::vector<s::pair<int, int>> out;
+    for (int i = 0; i < mNodes[n].edge_count; ++i){
+      const Edge& e = mEdges[mNodes[n].edge_begin + i];
+      out.emplace_back(e.action, e.visits);
+    }
+    return out;
+  }
 
   SearchResult result(float temperature) override {
     SearchResult r;
@@ -410,7 +437,35 @@ protected:
     return root.edge_begin + (best >= 0 ? best : fallback);
   }
 
+  // a secret choice of another player than the root's, with secret_prior
+  bool secret_chance(int n) const {
+    if constexpr (requires(const Game& g){ { g.secret_choice() } -> s::convertible_to<bool>; })
+      return mConfig.secret_prior and mNodes[n].state.to_play() != mNodes[0].state.to_play() and
+             mNodes[n].state.secret_choice();
+    else
+      return false;
+  }
+
+  // the edge whose visits fall furthest below its prior share
+  int select_by_prior(int n) const {
+    const Node& node = mNodes[n];
+    int sum_visits = 0;
+    for (int i = 0; i < node.edge_count; ++i) sum_visits += mEdges[node.edge_begin + i].visits;
+    int best = 0;
+    float best_score = -s::numeric_limits<float>::infinity();
+    for (int i = 0; i < node.edge_count; ++i){
+      const Edge& e = mEdges[node.edge_begin + i];
+      float score = e.prior - (float)e.visits / (1.f + sum_visits);
+      if (score > best_score){
+        best_score = score;
+        best = i;
+      }
+    }
+    return node.edge_begin + best;
+  }
+
   int select_interior(int n){
+    if (secret_chance(n)) return select_by_prior(n);
     if (mConfig.root == MCGSConfig::Root::PUCT) return select_puct(n);
     const Node& node = mNodes[n];
     int sum_visits, max_visits;

@@ -101,6 +101,7 @@ inline CLI::Option_group* add_training_options(CLI::App& app, lt::TrainingConfig
   search->add_option("--dirichlet-fraction", cfg.search.dirichlet_fraction, "PUCT root noise weight")->capture_default_str();
   search->add_flag("--transpositions,!--no-transpositions", cfg.search.transpositions, "Graph search: share transposed positions")->default_str(bool_str(cfg.search.transpositions));
   search->add_flag("--observe,!--no-observe", cfg.search.observe, "Evaluate every node from its real state with the representation network instead of the dynamics network")->default_str(bool_str(cfg.search.observe));
+  search->add_flag("--secret-prior,!--no-secret-prior", cfg.search.secret_prior, "Games with hidden information: other players' secret choices below the root follow the network prior (chance nodes)")->default_str(bool_str(cfg.search.secret_prior));
 
   auto* learn = app.add_option_group("Learner");
   learn->add_option("--batch-size", cfg.batch_size, "Positions per training step")->capture_default_str();

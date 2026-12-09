@@ -153,7 +153,7 @@ int main(int argc, char** argv){
   s::string csv;
   s::string device_name = "auto";
   s::string probe;
-  bool observe = false, opponent_observe = false;
+  bool observe = false, opponent_observe = false, secret_prior = false, opponent_secret_prior = false;
   int determinizations = 1, opponent_determinizations = 1;
   size_t probe_positions = 50000;
 
@@ -177,6 +177,8 @@ int main(int argc, char** argv){
     ->capture_default_str();
   app.add_option("--opponent-determinizations", opponent_determinizations, "The same for model: opponents")->capture_default_str();
   app.add_flag("--opponent-observe", opponent_observe, "The same for model: opponents");
+  app.add_flag("--secret-prior", secret_prior, "Opponent card orders below the root follow the network prior (MCGSConfig::secret_prior)");
+  app.add_flag("--opponent-secret-prior", opponent_secret_prior, "The same for model: opponents");
   app.add_option("--value-probe", probe, "Instead of games: score the models' values on this experience directory");
   app.add_option("--probe-positions", probe_positions, "Recent positions the value probe reads")->capture_default_str();
   CLI11_PARSE(app, argc, argv);
@@ -211,6 +213,7 @@ int main(int argc, char** argv){
   for (const s::string& file : models){
     r::MCGSConfig msearch = search;
     msearch.observe = observe;
+    msearch.secret_prior = secret_prior;
     Network net = load_network(file, enc, msearch, games, simulations, device, determinizations);
     for (const s::string& spec : opponents){
       Network other;
@@ -220,9 +223,10 @@ int main(int argc, char** argv){
         int sims = opponent_simulations > 0 ? opponent_simulations : simulations;
         r::MCGSConfig osearch = search;
         osearch.observe = opponent_observe;
+        osearch.secret_prior = opponent_secret_prior;
         other = load_network(spec.substr(6), enc, osearch, games, sims, device, opponent_determinizations);
         if (spec.substr(6) == file)
-          other.agent->set_name(other.agent->name() + s::format("@{}{}x{}", sims, opponent_observe ? "obs" : "",
+          other.agent->set_name(other.agent->name() + s::format("@{}{}{}x{}", sims, opponent_observe ? "obs" : "", opponent_secret_prior ? "sp" : "",
                                                                 opponent_determinizations));
         opponent = other.agent.get();
       } else {
