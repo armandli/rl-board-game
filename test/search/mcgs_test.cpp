@@ -12,6 +12,7 @@
 #include <card_janggi_muzero.h>
 #include <encoder/card_janggi_encoder.h>
 #include <encoder/othello_encoder.h>
+#include <search/ensemble_inference.h>
 #include <evaluation/agents.h>
 #include <evaluation/arena.h>
 #include <search/ensemble_search.h>
@@ -380,6 +381,60 @@ TEST(MCGS, SecretTemperatureSamplesRootOrders){
     if (temperature > 0.f) EXPECT_GE(actions.size(), 2u);
     else                   EXPECT_EQ(actions.size(), 1u);
   }
+}
+
+// fixed answers for any request: these logits, this value
+struct ConstantInference : r::Inference {
+  std::vector<float> logits;
+  float value;
+  ConstantInference(std::vector<float> l, float v) : logits(std::move(l)), value(v) {}
+  void infer(const r::InferenceRequests& req, r::InferenceResults& res) override {
+    int n = req.size();
+    res.num_initial = req.num_initial();
+    res.latent_size = 1;
+    res.num_actions = (int)logits.size();
+    res.latents.assign(n, r::latent_t{});
+    res.policy_logits.clear();
+    for (int i = 0; i < n; ++i) res.policy_logits.insert(res.policy_logits.end(), logits.begin(), logits.end());
+    res.values.assign(n, value);
+    res.rewards.assign(n, 0.f);
+  }
+  int observation_size() const override { return 4; }
+  int latent_size() const override { return 1; }
+  int num_actions() const override { return (int)logits.size(); }
+};
+
+// the ensemble's policy is the mean of the members' log-softmax policies and
+// its value the mean value; recurrent requests are refused
+TEST(EnsembleInference, AveragesLogPoliciesAndValues){
+  auto a = std::make_shared<ConstantInference>(std::vector<float>{0.f, 1.f, 2.f}, 0.5f);
+  auto b = std::make_shared<ConstantInference>(std::vector<float>{5.f, 5.f, 3.f}, -0.1f);
+  r::EnsembleInference ens({a, b});
+  r::InferenceRequests req;
+  req.observation_size = 4;
+  req.latent_size = 1;
+  req.features.assign(8, 0);
+  r::InferenceResults res;
+  // two initial requests
+  r::InferenceRequests two = req;
+  two.features.resize(8);
+  ASSERT_EQ(two.num_initial(), 2);
+  ens.infer(two, res);
+  auto lsm = [](std::vector<double> x){
+    double mx = *std::max_element(x.begin(), x.end()), z = 0.;
+    for (double v : x) z += std::exp(v - mx);
+    for (double& v : x) v -= mx + std::log(z);
+    return x;
+  };
+  auto la = lsm({0., 1., 2.}), lb = lsm({5., 5., 3.});
+  for (int i = 0; i < 2; ++i){
+    EXPECT_NEAR(res.values[i], 0.2f, 1e-6);
+    for (int j = 0; j < 3; ++j) EXPECT_NEAR(res.logits(i)[j], (la[j] + lb[j]) / 2., 1e-5);
+  }
+  r::InferenceRequests rec = two;
+  rec.latents.assign(1, r::latent_t{});
+  rec.actions.assign(1, 0);
+  EXPECT_THROW(ens.infer(rec, res), std::logic_error);
 }
 
 // the ensemble splits the budget, averages the policies and votes

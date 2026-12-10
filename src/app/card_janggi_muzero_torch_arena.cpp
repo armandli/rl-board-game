@@ -31,6 +31,7 @@
 #include <experience/binary_experience_store.h>
 #include <libtorch/model_inference.h>
 #include <search/ensemble_search.h>
+#include <search/ensemble_inference.h>
 #include <search/mcgs.h>
 
 namespace s = std;
@@ -45,17 +46,27 @@ using Enc = r::CardJanggiEncoder<>;
 namespace {
 
 struct Network {
-  s::shared_ptr<lt::ModelInference>  inference;
+  s::shared_ptr<r::Inference>        inference;
   s::unique_ptr<r::NetworkAgent<Game>> agent;
 };
 
 Network load_network(const s::string& file, const Enc& enc, const r::MCGSConfig& search, int games,
-                     int simulations, t::Device device, int determinizations = 1){
-  lt::TransformerMuZeroConfig cfg = lt::load_model_config(file);
+                     int simulations, t::Device device, int determinizations = 1,
+                     const s::vector<s::string>& ensemble = {}){
   int64_t pool = 2 * ((int64_t)games * (simulations + 1) + 4096);
+  auto model = [&](const s::string& f){
+    auto m = s::make_shared<lt::ModelInference>(lt::load_model_config(f), device, device.is_cuda() ? t::kHalf : t::kFloat, pool);
+    m->load_weights(f);
+    return m;
+  };
   Network n;
-  n.inference = s::make_shared<lt::ModelInference>(cfg, device, device.is_cuda() ? t::kHalf : t::kFloat, pool);
-  n.inference->load_weights(file);
+  if (ensemble.empty()) n.inference = model(file);
+  else {
+    if (not search.observe) throw s::invalid_argument("--ensemble needs --observe");
+    s::vector<s::shared_ptr<r::Inference>> members{model(file)};
+    for (const s::string& f : ensemble) members.push_back(model(f));
+    n.inference = s::make_shared<r::EnsembleInference>(s::move(members));
+  }
   int latent = n.inference->latent_size();
   auto make_search = [&enc, latent, search, determinizations](uint64_t seed) -> s::unique_ptr<r::Search<Game>> {
     if (determinizations <= 1) return s::make_unique<r::MCGS<Game>>(&enc, latent, search, seed);
@@ -64,7 +75,9 @@ Network load_network(const s::string& file, const Enc& enc, const r::MCGSConfig&
       parts.push_back(s::make_unique<r::MCGS<Game>>(&enc, latent, search, seed * 1000003ULL + i));
     return s::make_unique<r::EnsembleSearch<Game>>(s::move(parts));
   };
-  n.agent = s::make_unique<r::NetworkAgent<Game>>(sf::path(file).stem().string(), n.inference.get(), make_search,
+  s::string name = sf::path(file).stem().string();
+  for (const s::string& f : ensemble) name += "+" + sf::path(f).stem().string();
+  n.agent = s::make_unique<r::NetworkAgent<Game>>(name, n.inference.get(), make_search,
                                                   simulations);
   return n;
 }
@@ -156,6 +169,7 @@ int main(int argc, char** argv){
   bool observe = false, opponent_observe = false, secret_prior = false, opponent_secret_prior = false;
   int determinizations = 1, opponent_determinizations = 1;
   float secret_temperature = 0.f, opponent_secret_temperature = 0.f;
+  s::vector<s::string> ensemble;
   size_t probe_positions = 50000;
 
   CLI::App app{"Card Janggi arena for LibTorch MuZero models"};
@@ -180,6 +194,7 @@ int main(int argc, char** argv){
   app.add_flag("--opponent-observe", opponent_observe, "The same for model: opponents");
   app.add_flag("--secret-prior", secret_prior, "Opponent card orders below the root follow the network prior (MCGSConfig::secret_prior)");
   app.add_flag("--opponent-secret-prior", opponent_secret_prior, "The same for model: opponents");
+  app.add_option("--ensemble", ensemble, "More model files whose policies and values the --model networks average (EnsembleInference, needs --observe)");
   app.add_option("--secret-temperature", secret_temperature, "Above 0, card orders are drawn from the improved policy at this temperature (MCGSConfig::secret_temperature)")->capture_default_str();
   app.add_option("--opponent-secret-temperature", opponent_secret_temperature, "The same for model: opponents")->capture_default_str();
   app.add_option("--value-probe", probe, "Instead of games: score the models' values on this experience directory");
@@ -218,7 +233,7 @@ int main(int argc, char** argv){
     msearch.observe = observe;
     msearch.secret_prior = secret_prior;
     msearch.secret_temperature = secret_temperature;
-    Network net = load_network(file, enc, msearch, games, simulations, device, determinizations);
+    Network net = load_network(file, enc, msearch, games, simulations, device, determinizations, ensemble);
     for (const s::string& spec : opponents){
       Network other;
       s::unique_ptr<r::Agent<Game>> baseline;
