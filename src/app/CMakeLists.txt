@@ -188,3 +188,12 @@ if(TARGET rlbg_libtorch)
 
   target_link_libraries(muzero_torch_grow rlbg_libtorch CLI11::CLI11)
 endif()
+
+# average the weights of LibTorch MuZero snapshots of one run
+if(TARGET rlbg_libtorch)
+  add_executable(muzero_torch_average muzero_torch_average.cpp)
+
+  set_property(TARGET muzero_torch_average PROPERTY CXX_STANDARD 26)
+
+  target_link_libraries(muzero_torch_average rlbg_libtorch CLI11::CLI11)
+endif()
