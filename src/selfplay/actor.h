@@ -81,12 +81,26 @@ struct SelfPlayActor {
   // true, e.g. while the learner lags behind the data
   void set_pause(s::function<bool()> pause){ mPause = s::move(pause); }
 
+  // league play: every game of this actor pits the current network against
+  // a frozen opponent (a past snapshot) on a random seat. The opponent's
+  // moves come from its own search through opponent and are recorded
+  // without a policy target (policy_valid 0); their values still train on
+  // the game result. Call before run().
+  void set_opponent(Inference* opponent, SearchFactory<Game> make_search){
+    mOpponent = opponent;
+    for (Slot& slot : mSlots) slot.opponent_search = make_search(mRng());
+  }
+
   void run(const s::atomic<bool>& stop){
-    InferenceRequests requests;
+    InferenceRequests requests, opponent_requests;
     requests.observation_size = mInference->observation_size();
     requests.latent_size = mInference->latent_size();
-    InferenceResults results;
-    s::vector<int> waiting;
+    if (mOpponent){
+      opponent_requests.observation_size = mOpponent->observation_size();
+      opponent_requests.latent_size = mOpponent->latent_size();
+    }
+    InferenceResults results, opponent_results;
+    s::vector<int> waiting, opponent_waiting;
     for (Slot& slot : mSlots) new_game(slot);
     while (not stop.load(s::memory_order_relaxed)){
       if (mPause and mPause()){
@@ -94,14 +108,27 @@ struct SelfPlayActor {
         continue;
       }
       requests.clear();
+      opponent_requests.clear();
       waiting.clear();
+      opponent_waiting.clear();
       for (int i = 0; i < (int)mSlots.size(); ++i){
         Slot& slot = mSlots[i];
-        while (not slot.search->step(requests)) play_move(slot);
-        waiting.push_back(i);
+        while (true){
+          bool opp = opponent_turn(slot);
+          if (active_search(slot).step(opp ? opponent_requests : requests)){
+            (opp ? opponent_waiting : waiting).push_back(i);
+            break;
+          }
+          play_move(slot);
+        }
       }
+      // the server expects every client in each batch, even with nothing to ask
       mInference->infer(requests, results);
       for (int i : waiting) mSlots[i].search->receive(results);
+      if (not opponent_waiting.empty()){
+        mOpponent->infer(opponent_requests, opponent_results);
+        for (int i : opponent_waiting) mSlots[i].opponent_search->receive(opponent_results);
+      }
     }
   }
 
@@ -112,25 +139,34 @@ protected:
     s::shared_ptr<Trajectory> trajectory;
     bool                      full;
     int                       move;
+    s::unique_ptr<Search<Game>> opponent_search = nullptr;
+    int                       opponent_seat = -1;  // -1: plain self-play
   };
+
+  bool opponent_turn(const Slot& slot) const {
+    return slot.opponent_seat >= 0 and not slot.game.is_terminal() and slot.game.to_play() == slot.opponent_seat;
+  }
+  Search<Game>& active_search(Slot& slot){ return opponent_turn(slot) ? *slot.opponent_search : *slot.search; }
 
   void new_game(Slot& slot){
     slot.game = Game();
     slot.trajectory = mRecorder.begin(mModelVersion());
     slot.move = 0;
+    slot.opponent_seat = mOpponent ? (int)(mRng() & 1) : -1;
     start_search(slot);
   }
 
   void start_search(Slot& slot){
     s::uniform_real_distribution<float> u(0.f, 1.f);
     slot.full = u(mRng) < mConfig.full_search_prob;
-    slot.search->start(slot.game, slot.full ? mConfig.num_simulations : mConfig.fast_simulations, true);
+    active_search(slot).start(slot.game, slot.full ? mConfig.num_simulations : mConfig.fast_simulations, true);
   }
 
   void play_move(Slot& slot){
     float temperature = slot.move < mConfig.temperature_moves ? mConfig.temperature : 0.f;
-    SearchResult result = slot.search->result(temperature);
-    mRecorder.move(*slot.trajectory, slot.game, result, slot.full or result.simulations == 0);
+    bool opp = opponent_turn(slot);
+    SearchResult result = active_search(slot).result(temperature);
+    mRecorder.move(*slot.trajectory, slot.game, result, not opp and (slot.full or result.simulations == 0));
     ++slot.move;
     mStats->moves += 1;
     if (slot.full) mStats->full_searches += 1;
@@ -164,6 +200,7 @@ protected:
   s::mt19937_64            mRng;
   s::vector<Slot>          mSlots;
   s::function<bool()>      mPause;
+  Inference*               mOpponent = nullptr;
 };
 
 // MuZero Reanalyse: re-runs full searches with the latest network on

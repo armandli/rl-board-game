@@ -64,6 +64,11 @@ struct BasicTrainingLoopConfig {
   // self-play; 0 picks from the hardware
   int       num_actors = 0;
   int       reanalyze_actors = -1;    // -1: one in eight actors
+  // league: this many self-play threads play every game against a frozen
+  // past model (thread i against league_models[i % size]) instead of the
+  // current network; those opponent moves carry no policy target
+  int       league_actors = 0;
+  s::vector<s::string> league_models;
   s::string inference_dtype = "float16";
 
   bool      evaluate = true;
@@ -153,6 +158,8 @@ struct BasicTrainingLoop {
     int hw = (int)s::max(1u, s::thread::hardware_concurrency());
     int actors = c.num_actors > 0 ? c.num_actors : s::max(1, hw - 2 - (c.evaluate ? 1 : 0));
     int reanalyzers = c.reanalyze_actors >= 0 ? s::min(c.reanalyze_actors, actors - 1) : actors / 8;
+    int league = c.league_models.empty() ? 0 : s::min(c.league_actors, actors - reanalyzers);
+    if (league > 0) s::cout << "[train] " << league << " league threads against " << c.league_models.size() << " past models" << s::endl;
     s::cout << "[train] " << actors - reanalyzers << " self-play and " << reanalyzers
             << " reanalyze threads x " << c.selfplay.games_per_actor << " games, "
             << c.selfplay.num_simulations << "/" << c.selfplay.fast_simulations << " simulations, inference "
@@ -171,9 +178,15 @@ struct BasicTrainingLoop {
       server.add_client();
       uint64_t aseed = rng();
       if (i < actors - reanalyzers){
-        threads.emplace_back([&, aseed]{
+        threads.emplace_back([&, aseed, i]{
           SelfPlayActor<Game> actor(c.selfplay, mEncoder, &server, make_search, &replay, &store, &stats,
                                     [&]{ return server.weights_version(); }, aseed);
+          s::shared_ptr<SnapshotInference> opponent;
+          if (i < league){
+            opponent = backend.make_evaluation_inference();
+            opponent->load_weights(c.league_models[(size_t)i % c.league_models.size()]);
+            actor.set_opponent(opponent.get(), make_search);
+          }
           // a paused actor leaves the server's client count so batches do
           // not wait for it
           bool paused = false;

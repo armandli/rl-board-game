@@ -76,6 +76,8 @@ inline CLI::Option_group* add_training_options(CLI::App& app, lt::TrainingConfig
   auto* sp = app.add_option_group("Self-play");
   sp->add_option("--actors", cfg.num_actors, "Self-play + reanalyze threads, 0 for cores - 3")->capture_default_str();
   sp->add_option("--reanalyze-actors", cfg.reanalyze_actors, "Threads refreshing old policy targets, -1 for actors / 8")->capture_default_str();
+  sp->add_option("--league-actors", cfg.league_actors, "Self-play threads that play every game against a frozen past model from --league-models")->capture_default_str();
+  sp->add_option("--league-models", cfg.league_models, "Past snapshots (same model configuration) the league threads play against, comma separated")->delimiter(',');
   sp->add_option("--games-per-actor", cfg.selfplay.games_per_actor, "Games each thread plays at once")->capture_default_str();
   sp->add_option("--simulations", cfg.selfplay.num_simulations, "Simulations of a full search")->capture_default_str();
   sp->add_option("--fast-simulations", cfg.selfplay.fast_simulations, "Simulations of a fast search")->capture_default_str();

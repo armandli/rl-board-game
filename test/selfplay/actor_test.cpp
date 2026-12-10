@@ -90,6 +90,58 @@ TEST(SelfPlayActor, FillsTheReplayBufferWithValidGames){
   EXPECT_GT(fast, 0);
 }
 
+// counts the positions an inference was asked for
+struct CountingInference : r::Inference {
+  r::Inference* inner;
+  std::atomic<long> positions{0};
+  explicit CountingInference(r::Inference* i) : inner(i) {}
+  void infer(const r::InferenceRequests& req, r::InferenceResults& res) override {
+    positions += req.size();
+    inner->infer(req, res);
+  }
+  int observation_size() const override { return inner->observation_size(); }
+  int latent_size() const override { return inner->latent_size(); }
+  int num_actions() const override { return inner->num_actions(); }
+};
+
+// league play: in every game one seat belongs to the frozen opponent, whose
+// moves come from its own inference and carry no policy target, while the
+// other seat's moves (all full searches here) do
+TEST(SelfPlayActor, LeagueOpponentMovesHaveNoPolicyTarget){
+  r::OthelloEncoder enc;
+  rt::OthelloTrueModel model, opponent_model;
+  CountingInference main(&model), opponent(&opponent_model);
+  r::FifoReplayBuffer replay(100000);
+  r::SelfPlayStats stats;
+  std::atomic<bool> stop{false};
+  r::SelfPlayConfig c = small_selfplay();
+  c.full_search_prob = 1.f;
+  r::SelfPlayActor<Game> actor(c, &enc, &main, factory(enc, model.latent_size()),
+                               &replay, nullptr, &stats, []{ return 1u; }, 3);
+  actor.set_opponent(&opponent, factory(enc, opponent_model.latent_size()));
+  run_until([&]{ actor.run(stop); }, [&]{ return replay.num_games() >= 8; }, stop);
+
+  ASSERT_GE(replay.num_games(), 8u);
+  EXPECT_GT(main.positions.load(), 0);
+  EXPECT_GT(opponent.positions.load(), 0);
+  std::mt19937_64 rng(2);
+  int seats[2] = {0, 0};
+  for (int i = 0; i < 30; ++i){
+    auto t = replay.sample_trajectory(rng);
+    // policy_valid per player: one seat always 1, the other always 0
+    int valid[2] = {0, 0}, invalid[2] = {0, 0};
+    for (int s = 0; s < t->length; ++s) (t->policy_valid[s] ? valid : invalid)[t->to_play[s]] += 1;
+    int opp = invalid[0] > 0 ? 0 : 1;
+    EXPECT_EQ(valid[opp], 0) << "opponent seat " << opp;
+    EXPECT_EQ(invalid[1 - opp], 0);
+    EXPECT_GT(valid[1 - opp], 0);
+    seats[opp] += 1;
+  }
+  // the opponent takes either seat
+  EXPECT_GT(seats[0], 0);
+  EXPECT_GT(seats[1], 0);
+}
+
 TEST(SelfPlayActor, PausesWhenAsked){
   r::OthelloEncoder enc;
   rt::OthelloTrueModel model;
