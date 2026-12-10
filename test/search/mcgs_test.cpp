@@ -354,6 +354,34 @@ TEST(MCGS, SecretPriorMakesOpponentOrdersChanceNodes){
   }
 }
 
+// with secret_temperature a root card order is drawn from the improved
+// policy, so searches of the same order step with different seeds disagree;
+// without it the noiseless search always takes the same card, and moves are
+// never sampled
+TEST(MCGS, SecretTemperatureSamplesRootOrders){
+  using CJ = r::CardJanggiMuZero;
+  r::CardJanggiEncoder<> enc;
+  CardJanggiStub model(enc.observation_size());
+  CJ order;
+  ASSERT_TRUE(order.secret_choice());
+  for (float temperature : {1.f, 0.f}){
+    std::set<int> actions;
+    for (uint64_t seed = 1; seed <= 40; ++seed){
+      r::MCGSConfig c = config(r::MCGSConfig::Root::Gumbel);
+      c.observe = true;
+      c.secret_temperature = temperature;
+      r::MCGS<CJ> search(&enc, model.latent_size(), c, seed);
+      search.start(order, 32, false);
+      run(search, model);
+      r::SearchResult res = search.result(0.f);
+      EXPECT_GT(res.policy[res.action], 0.f);
+      actions.insert(res.action);
+    }
+    if (temperature > 0.f) EXPECT_GE(actions.size(), 2u);
+    else                   EXPECT_EQ(actions.size(), 1u);
+  }
+}
+
 // the ensemble splits the budget, averages the policies and votes
 TEST(EnsembleSearch, SplitsBudgetAndCombines){
   rt::TicTacToeEncoder enc;

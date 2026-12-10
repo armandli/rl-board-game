@@ -48,6 +48,11 @@ struct MCGSConfig {
   // kept in proportion to the prior, instead of a best response that sees
   // the root player's hidden cards in the searched state
   bool  secret_prior = false;
+  // games with hidden information: when the root is a secret choice (a card
+  // order), above 0 the action is drawn from the improved policy raised to
+  // 1 / secret_temperature instead of taken as the best, so the orders a
+  // player sets stay a mixed strategy outside self-play too
+  float secret_temperature = 0.f;
 };
 
 // for each of num_simulations simulations, the visit count the root action
@@ -196,6 +201,7 @@ struct MCGS : Search<Game> {
     r.simulations = mSimulations;
     if (mConfig.root == MCGSConfig::Root::Gumbel) gumbel_result(r);
     else                                          puct_result(r, temperature);
+    if (mConfig.secret_temperature > 0.f and secret_root()) r.action = sample_policy(r.policy, mConfig.secret_temperature);
     return r;
   }
 
@@ -444,6 +450,23 @@ protected:
              mNodes[n].state.secret_choice();
     else
       return false;
+  }
+
+  // whether the root is a secret choice (Game::secret_choice())
+  bool secret_root() const {
+    if constexpr (requires(const Game& g){ { g.secret_choice() } -> s::convertible_to<bool>; })
+      return mNodes[0].state.secret_choice();
+    else
+      return false;
+  }
+
+  // an action drawn from policy^(1 / temperature)
+  int sample_policy(const s::vector<float>& policy, float temperature){
+    s::vector<double> w(policy.size());
+    for (size_t a = 0; a < policy.size(); ++a)
+      w[a] = policy[a] > 0.f ? s::pow((double)policy[a], 1.0 / temperature) : 0.0;
+    s::discrete_distribution<int> d(w.begin(), w.end());
+    return d(mRng);
   }
 
   // the edge whose visits fall furthest below its prior share
