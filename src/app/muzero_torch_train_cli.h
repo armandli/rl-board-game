@@ -111,6 +111,8 @@ inline CLI::Option_group* add_training_options(CLI::App& app, lt::TrainingConfig
   learn->add_option("--unroll-steps", cfg.unroll_steps, "Dynamics unroll K")->capture_default_str();
   learn->add_flag("--augment,!--no-augment", cfg.augment, "Random board symmetry per sample")->default_str(bool_str(cfg.augment));
   learn->add_option("--replay-capacity", cfg.replay_capacity, "Positions kept for training")->capture_default_str();
+  learn->add_option("--replay-archive", cfg.replay_archive, "Positions of an archive of older games: a game leaving the window is kept there with probability --archive-keep-prob; 0 for none")->capture_default_str();
+  learn->add_option("--archive-keep-prob", cfg.archive_keep_prob, "Share of games leaving the window that the archive keeps")->capture_default_str();
   learn->add_option("--min-replay", cfg.min_replay_positions, "Positions before training starts")->capture_default_str();
   learn->add_option("--sample-reuse", cfg.sample_reuse, "Training samples per self-play position")->capture_default_str();
   learn->add_option("--selfplay-lead", cfg.selfplay_lead, "Positions self-play may run ahead of the learner")->capture_default_str();

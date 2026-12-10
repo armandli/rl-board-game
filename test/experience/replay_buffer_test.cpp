@@ -9,6 +9,7 @@
 
 #include <encoder/othello_encoder.h>
 #include <experience/fifo_replay_buffer.h>
+#include <experience/tiered_replay_buffer.h>
 #include <experience/trajectory.h>
 
 #include <common/random_games.h>
@@ -125,4 +126,46 @@ TEST(FifoReplayBuffer, ConcurrentAddAndSample){
   EXPECT_EQ(bad.load(), 0);
   EXPECT_EQ(rb.total_games(), 2000u);
   EXPECT_GE(rb.num_positions(), 5000u);
+}
+
+// without an archive the tiered buffer is the sliding window
+TEST(TieredReplayBuffer, WithoutArchiveIsTheWindow){
+  r::TieredReplayBuffer tb(100, 0, 0.5, 1);
+  r::FifoReplayBuffer fb(100);
+  for (int i = 0; i < 50; ++i){
+    tb.add(of_length(7));
+    fb.add(of_length(7));
+    EXPECT_EQ(tb.num_positions(), fb.num_positions());
+    EXPECT_EQ(tb.num_games(), fb.num_games());
+  }
+  EXPECT_EQ(tb.total_games(), 50u);
+  EXPECT_EQ(tb.archive_positions(), 0u);
+}
+
+// games leaving the window go to the archive with keep_prob, which stays
+// within its capacity and reaches further back than the window; sampling
+// covers both tiers in proportion to their positions
+TEST(TieredReplayBuffer, ArchiveKeepsAShareOfOlderGames){
+  r::TieredReplayBuffer tb(100, 200, 0.25, 7);
+  for (int i = 0; i < 2000; ++i) tb.add(of_length(10));
+  EXPECT_EQ(tb.total_games(), 2000u);
+  EXPECT_LE(tb.num_positions() - tb.archive_positions(), 110u);
+  EXPECT_GE(tb.archive_positions(), 190u);
+  EXPECT_LE(tb.archive_positions(), 210u);
+  std::mt19937_64 rng(3);
+  std::vector<r::PositionRef> refs;
+  tb.sample_positions(30000, rng, refs);
+  ASSERT_EQ(refs.size(), 30000u);
+  uint64_t newest = 1999, oldest = newest;
+  int recent = 0;
+  for (const auto& p : refs){
+    ASSERT_GE(p.t, 0);
+    ASSERT_LT(p.t, 10);
+    oldest = std::min<uint64_t>(oldest, p.trajectory->id);
+    if (p.trajectory->id + 10 > newest) ++recent;
+  }
+  // the window holds the last 10 games; the archive's 20 games span about
+  // 20 / 0.25 = 80 games before them
+  EXPECT_LT(oldest, newest - 40);
+  EXPECT_NEAR(recent / 30000., 100. / 300., 0.03);
 }

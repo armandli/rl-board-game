@@ -23,6 +23,7 @@
 #include <evaluation/basic_snapshot_evaluator.h>
 #include <experience/binary_experience_store.h>
 #include <experience/fifo_replay_buffer.h>
+#include <experience/tiered_replay_buffer.h>
 #include <search/mcgs.h>
 #include <selfplay/actor.h>
 #include <selfplay/batching_inference_server.h>
@@ -50,6 +51,11 @@ struct BasicTrainingLoopConfig {
   int       unroll_steps = 5;
   bool      augment = true;           // random symmetry per sample
   size_t    replay_capacity = 1000000; // positions
+  // archive of older games (TieredReplayBuffer): a game leaving the window
+  // is kept with probability archive_keep_prob in an archive of this many
+  // positions; 0 for a plain sliding window
+  size_t    replay_archive = 0;
+  double    archive_keep_prob = 0.25;
   size_t    min_replay_positions = 50000;
   // training samples drawn per self-play position: the learner waits when
   // it gets ahead and self-play waits when it gets more than
@@ -132,10 +138,10 @@ struct BasicTrainingLoop {
     }
     s::cout << "[train] " << learner->describe() << s::endl;
 
-    FifoReplayBuffer replay(c.replay_capacity);
+    TieredReplayBuffer replay(c.replay_capacity, c.replay_archive, c.archive_keep_prob, seed ^ 0x9e3779b97f4a7c15ULL);
     BinaryExperienceStore store((data / "experience").string());
     if (c.resume){
-      auto trajectories = store.load_recent(c.replay_capacity);
+      auto trajectories = store.load_recent(c.replay_capacity + (c.replay_archive > 0 ? (size_t)((double)c.replay_archive / c.archive_keep_prob) : 0));
       for (auto& t : trajectories) replay.add(t);
       if (not trajectories.empty())
         s::cout << "[train] loaded " << replay.num_games() << " games, " << replay.num_positions()
