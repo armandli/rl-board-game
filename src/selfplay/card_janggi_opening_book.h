@@ -22,6 +22,7 @@
 #include <card_janggi_muzero.h>
 
 #include <experience/trajectory.h>
+#include <search/ensemble_search.h>
 #include <search/mcgs.h>
 #include <search/search.h>
 
@@ -529,11 +530,22 @@ struct CardJanggiBookSearch : Search<Game> {
                        bool belief = false, bool explore = false)
   : mInner(s::move(inner)), mBook(s::move(book)), mRng(seed), mExplore(explore)
   {
-    if (belief)
-      if (auto* mcgs = dynamic_cast<MCGS<Game>*>(mInner.get())){
-        mcgs->set_omniscient(true);
-        mBelief = true;
-      }
+    if (not belief) return;
+    if (auto* mcgs = dynamic_cast<MCGS<Game>*>(mInner.get())){
+      mcgs->set_omniscient(true);
+      mBelief = true;
+    }
+    // several determinizations: each search of the ensemble gets its own
+    // draw from the belief
+    else if (auto* ens = dynamic_cast<EnsembleSearch<Game>*>(mInner.get())){
+      bool all = true;
+      for (const auto& part : ens->searches()) all = all and dynamic_cast<MCGS<Game>*>(part.get());
+      if (not all) return;
+      for (const auto& part : ens->searches()) static_cast<MCGS<Game>*>(part.get())->set_omniscient(true);
+      ens->mRootMap = [this](const Game& g){ return g.is_terminal() ? g : belief_state(g); };
+      mBelief = true;
+      mEnsembleBelief = true;
+    }
   }
 
   // whether player's current order is their opening order
@@ -574,7 +586,7 @@ struct CardJanggiBookSearch : Search<Game> {
   void start(const Game& root, int num_simulations, bool add_noise) override {
     mActive = not root.is_terminal() and root.step() == Game::Step::Order and root.game().opening();
     if (not mActive){
-      if (mBelief and not root.is_terminal()) mInner->start(belief_state(root), num_simulations, add_noise);
+      if (mBelief and not mEnsembleBelief and not root.is_terminal()) mInner->start(belief_state(root), num_simulations, add_noise);
       else                                    mInner->start(root, num_simulations, add_noise);
       return;
     }
@@ -604,6 +616,7 @@ protected:
   bool                                        mActive = false;
   bool                                        mBelief = false;
   bool                                        mExplore = false;
+  bool                                        mEnsembleBelief = false;
 public:
   // cheating, for measurement: with belief, searches see the opponent's real
   // cards once its opening order is spent

@@ -286,11 +286,22 @@ against fixed opponents a pure opening can do well by luck. Test it against
 exploiter books (`--br-out`) and the opponents' own orders at
 `--opening-moves 0`. Measured on `best_r9_step96000` (1000-2000 games each):
 
-| `best_r9_step96000` with | vs plain 96k | vs plain 132k | vs plain d256 | vs best-response books |
-|---|---|---|---|---|
-| its own search orders | 0.500 | 0.794 | 0.633 | 0.231 |
-| book (10 min of learning) | 0.466 | 0.618 | 0.469 | 0.442-0.511 |
-| book + belief | 0.633 | 0.659 | 0.557 | 0.567-0.642 |
+| `best_r9_step96000` with | vs plain 96k | vs plain 132k | vs plain d256 | vs best-response books | vs knowing exploiter |
+|---|---|---|---|---|---|
+| its own search orders | 0.500 | 0.794 | 0.633 | 0.231 | |
+| book after 10 min, no belief | 0.466 | 0.618 | 0.469 | 0.442-0.511 | |
+| book after 3 h of noisy self-play + belief | 0.574 | 0.634 | 0.578 | 0.533-0.612 | 0.399 |
+| final book (7 h, noiseless self-play) + belief | 0.501 | 0.643 | 0.532 | 0.530 | 0.504 |
+
+The knowing exploiter plays best-response orders to the book and searches
+with a belief that assumes the book. Two fixes closed most of its edge:
+self-play without Gumbel noise (`--no-search-noise`), so the table measures
+the same play as the arena, and a long table memory (`--book-decay 0.998`).
+The final book stays about even with the plain network at `--opening-moves 0`
+and is not exploitable by any opponent tested. At the default
+`--opening-moves 4`, player 0's order is forced at random, which breaks the
+belief, and book + belief then scores below plain search (0.462 against plain
+96k).
 
 The other hidden cards are worth little. A search that sees the real cards
 once the opening order is spent gains only +22 Elo over book + belief.

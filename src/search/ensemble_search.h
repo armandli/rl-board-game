@@ -2,6 +2,7 @@
 #define RLBG_SEARCH_ENSEMBLE_SEARCH_H
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 #include <utility>
@@ -30,7 +31,8 @@ struct EnsembleSearch : Search<Game> {
     for (int i = 0; i < k; ++i){
       // the first searches take what does not divide evenly
       int sims = num_simulations / k + (i < num_simulations % k ? 1 : 0);
-      mSearches[i]->start(root, s::max(1, sims), add_noise);
+      if (mRootMap) mSearches[i]->start(mRootMap(root), s::max(1, sims), add_noise);
+      else          mSearches[i]->start(root, s::max(1, sims), add_noise);
     }
     mCurrent = 0;
   }
@@ -70,6 +72,13 @@ struct EnsembleSearch : Search<Game> {
     out.action = best;
     return out;
   }
+
+  const s::vector<s::unique_ptr<Search<Game>>>& searches() const { return mSearches; }
+
+  // when set, each search starts from its own map of the root (called once
+  // per search): a caller with a better belief than uniform draws each
+  // search's hidden part itself (see CardJanggiBookSearch)
+  s::function<Game(const Game&)> mRootMap;
 
 protected:
   s::vector<s::unique_ptr<Search<Game>>> mSearches;

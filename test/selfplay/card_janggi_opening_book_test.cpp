@@ -7,6 +7,8 @@
 #include <gtest/gtest.h>
 
 #include <card_janggi_muzero.h>
+#include <encoder/card_janggi_encoder.h>
+#include <search/ensemble_search.h>
 
 #include <selfplay/card_janggi_opening_book.h>
 
@@ -267,4 +269,31 @@ TEST(CardJanggiOpeningBook, BeliefDrawsTheOpponentOpeningFromTheBook){
   book->set_strategies(p0, other);
   Game st = search.belief_state(g);
   EXPECT_EQ(st.game().order(1)[0], o100[0]);
+}
+
+TEST(CardJanggiOpeningBook, BeliefDrawsEachDeterminizationOfAnEnsemble){
+  auto book = s::make_shared<Book>();
+  s::vector<double> p0(N, 1. / N), p1(N, 0.);
+  p1[101] = 1.;
+  book->set_strategies(p0, p1);
+  r::CardJanggiEncoder<> enc;
+  s::vector<s::unique_ptr<r::Search<Game>>> parts;
+  for (int i = 0; i < 3; ++i) parts.push_back(s::make_unique<r::MCGS<Game>>(&enc, 8, r::MCGSConfig{}, i));
+  auto ens = s::make_unique<r::EnsembleSearch<Game>>(s::move(parts));
+  auto* raw = ens.get();
+  r::CardJanggiBookSearch<Game> search(s::move(ens), book, 11, true);
+  ASSERT_TRUE(raw->mRootMap);
+  Game g;
+  play_order(g, 37);
+  play_order(g, 100);
+  auto o101 = Game::Inner::decode_order(101);
+  Game st = raw->mRootMap(g);
+  for (int i = 0; i < 4; ++i) EXPECT_EQ(st.game().order(1)[i], o101[i]);
+  // without belief the ensemble keeps its own uniform redrawing
+  s::vector<s::unique_ptr<r::Search<Game>>> plain;
+  plain.push_back(s::make_unique<r::MCGS<Game>>(&enc, 8, r::MCGSConfig{}, 5));
+  auto ens2 = s::make_unique<r::EnsembleSearch<Game>>(s::move(plain));
+  auto* raw2 = ens2.get();
+  r::CardJanggiBookSearch<Game> search2(s::move(ens2), book, 11, false);
+  EXPECT_FALSE(raw2->mRootMap);
 }
