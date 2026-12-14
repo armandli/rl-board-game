@@ -555,6 +555,7 @@ struct CardJanggiBookSearch : Search<Game> {
     int shown = g.cards_played(op) + (g.front_revealed() and g.cards_played(op) < g.order_size(op));
     if (shown >= g.order_size(op)) return st;
     s::vector<double> p = (mBeliefBook ? mBeliefBook : mBook)->strategy(op);
+    for (double& v : p) v = (1. - mBeliefUniform) * v + mBeliefUniform / CardJanggiOpeningBook::N;
     const auto& real = g.order(op);
     double total = 0.;
     for (int o = 0; o < CardJanggiOpeningBook::N; ++o){
@@ -610,6 +611,9 @@ public:
   // with belief: the book the opponent is assumed to play, when it is not
   // the one this search plays (an exploiter that knows its victim's book)
   s::shared_ptr<const CardJanggiOpeningBook>  mBeliefBook;
+  // with belief: share of uniform orders mixed into the book's posterior,
+  // a hedge against opponents that do not play the book
+  double                                      mBeliefUniform = 0.;
   s::array<double, CardJanggiOpeningBook::CARDS> mTarget{}, mPlay{};
 };
 

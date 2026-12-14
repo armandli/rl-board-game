@@ -54,7 +54,7 @@ struct Network {
 Network load_network(const s::string& file, const Enc& enc, const r::MCGSConfig& search, int games,
                      int simulations, t::Device device, int determinizations = 1,
                      const s::vector<s::string>& ensemble = {}, const s::string& book_file = "", bool belief = false, bool cheat_reorders = false,
-                     const s::string& belief_file = ""){
+                     const s::string& belief_file = "", double belief_uniform = 0.){
   int64_t pool = 2 * ((int64_t)games * (simulations + 1) + 4096);
   auto model = [&](const s::string& f){
     auto m = s::make_shared<lt::ModelInference>(lt::load_model_config(f), device, device.is_cuda() ? t::kHalf : t::kFloat, pool);
@@ -87,11 +87,12 @@ Network load_network(const s::string& file, const Enc& enc, const r::MCGSConfig&
     belief_book = s::make_shared<r::CardJanggiOpeningBook>();
     belief_book->load_strategies(belief_file);
   }
-  auto make_search = [make_inner, book, belief, cheat_reorders, belief_book](uint64_t seed) -> s::unique_ptr<r::Search<Game>> {
+  auto make_search = [make_inner, book, belief, cheat_reorders, belief_book, belief_uniform](uint64_t seed) -> s::unique_ptr<r::Search<Game>> {
     if (not book) return make_inner(seed);
     auto bs = s::make_unique<r::CardJanggiBookSearch<Game>>(make_inner(seed), book, seed ^ 0x5bd1e995ULL, belief);
     bs->mCheatReorders = cheat_reorders;
     bs->mBeliefBook = belief_book;
+    bs->mBeliefUniform = belief_uniform;
     return bs;
   };
   s::string name = sf::path(file).stem().string();
@@ -194,6 +195,7 @@ int main(int argc, char** argv){
   s::string book_file, opponent_book_file;
   bool omniscient = false, book_belief = false, opponent_book_belief = false, cheat_reorders = false;
   s::string opponent_belief_book;
+  double belief_uniform = 0.;
 
   CLI::App app{"Card Janggi arena for LibTorch MuZero models"};
   app.add_option("--model", models, "Model files to rate")->delimiter(',');
@@ -229,6 +231,8 @@ int main(int argc, char** argv){
                "instead of uniformly (CardJanggiBookSearch belief)");
   app.add_flag("--cheat-reorders", cheat_reorders, "With --book-belief: searches see the opponent's real cards once its opening order "
                "is spent (cheating, to measure what the re-order hidden information is worth)");
+  app.add_option("--belief-uniform", belief_uniform, "With --book-belief: share of uniform orders mixed into the book's posterior")
+    ->capture_default_str();
   app.add_flag("--opponent-book-belief", opponent_book_belief, "The same for model: opponents");
   app.add_option("--opponent-belief-book", opponent_belief_book,
                  "With --opponent-book-belief: the book the opponent believes the --model networks play (default: its own "
@@ -271,7 +275,7 @@ int main(int argc, char** argv){
     msearch.secret_prior = secret_prior;
     msearch.secret_temperature = secret_temperature;
     msearch.omniscient = omniscient;
-    Network net = load_network(file, enc, msearch, games, simulations, device, determinizations, ensemble, book_file, book_belief, cheat_reorders);
+    Network net = load_network(file, enc, msearch, games, simulations, device, determinizations, ensemble, book_file, book_belief, cheat_reorders, "", belief_uniform);
     for (const s::string& spec : opponents){
       Network other;
       s::unique_ptr<r::Agent<Game>> baseline;
