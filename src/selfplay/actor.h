@@ -53,6 +53,9 @@ struct SelfPlayConfig {
   int   temperature_moves = 20;
   // reanalyze: positions refreshed per sampled trajectory
   int   reanalyze_positions = 16;
+  // exploration noise in self-play searches (Gumbel / Dirichlet); off, the
+  // self-play moves are those of evaluation play
+  bool  search_noise = true;
 };
 
 // a worker thread playing games_per_actor games at once against itself;
@@ -159,7 +162,7 @@ protected:
   void start_search(Slot& slot){
     s::uniform_real_distribution<float> u(0.f, 1.f);
     slot.full = u(mRng) < mConfig.full_search_prob;
-    active_search(slot).start(slot.game, slot.full ? mConfig.num_simulations : mConfig.fast_simulations, true);
+    active_search(slot).start(slot.game, slot.full ? mConfig.num_simulations : mConfig.fast_simulations, mConfig.search_noise);
   }
 
   void play_move(Slot& slot){

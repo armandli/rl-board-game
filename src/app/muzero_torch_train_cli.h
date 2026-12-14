@@ -82,6 +82,9 @@ inline CLI::Option_group* add_training_options(CLI::App& app, lt::TrainingConfig
   sp->add_option("--simulations", cfg.selfplay.num_simulations, "Simulations of a full search")->capture_default_str();
   sp->add_option("--fast-simulations", cfg.selfplay.fast_simulations, "Simulations of a fast search")->capture_default_str();
   sp->add_option("--full-search-prob", cfg.selfplay.full_search_prob, "Probability a move gets a full search")->capture_default_str();
+  sp->add_flag("--search-noise,!--no-search-noise", cfg.selfplay.search_noise,
+               "Exploration noise in self-play searches; without it self-play moves are evaluation moves (for collecting data on a fixed network)")
+    ->default_str(bool_str(cfg.selfplay.search_noise));
   sp->add_option("--temperature", cfg.selfplay.temperature, "Visit count sampling temperature (puct)")->capture_default_str();
   sp->add_option("--temperature-moves", cfg.selfplay.temperature_moves, "Moves sampled with temperature (puct)")->capture_default_str();
   sp->add_option("--reanalyze-positions", cfg.selfplay.reanalyze_positions, "Positions refreshed per sampled game")->capture_default_str();

@@ -239,6 +239,62 @@ It turns the ownership loss off (`--ownership-weight 0`): the final
 token classes are recorded from white's side, while black's board tokens are
 mirrored.
 
+## Card Janggi: hidden card orders
+
+Card Janggi (`src/game/card_janggi.h`) hides one thing, the card orders. At
+the start, player 0 orders five cards, then player 1 orders four without
+seeing them. About 45% of games end before either player sets a second
+order, so the opening is close to a 120 x 120 matrix game, and that is where
+MuZero self-play falls short: each search best-responds to one uniform
+redrawing of the hidden order, and self-play drifted to a few near-pure
+orders. On the best network (`best_r9_step96000`), a pure best-response
+opening beat the network's own openings 769-231.
+
+The opening book (`src/selfplay/card_janggi_opening_book.h`) plays the
+opening as a matrix game:
+
+- `CardJanggiOpeningBook` keeps the mean result of every pair of opening
+  orders over recent self-play games, decayed so it follows the current
+  network. A cell with few games shrinks toward the pairs that share their
+  first cards. Regret matching+ (normal-form CFR+) solves the table, and
+  the book plays an average of successive solutions. With `--book-pessimism`,
+  each player solves on the table moved against itself by
+  k / sqrt(games in the cell). Exploration plays uniform orders and the
+  current best responses to the book (as in PSRO), so the cells an exploiter
+  would use keep getting games.
+- `CardJanggiBookSearch` wraps the search. It plays the book's picks in the
+  opening, with the equilibrium as the policy target. With `belief` set, the
+  search draws the opponent's hidden opening order from the book's posterior
+  (the equilibrium restricted to the orders that agree with the cards shown)
+  instead of uniformly, which is a public belief state in the sense of ReBeL.
+
+```sh
+# learn a book for a fixed network: self-play with the learner idle
+build/bin/card_janggi_muzero_torch_train --data-dir data/book --lr 1e-9 --muon-lr 1e-9 --sample-reuse 0.1 \
+  --reanalyze-actors 0 --no-evaluate --observe --full-search-prob 1 --opening-book --book-belief \
+  --book-explore 0.3 --book-br-share 0.5 --book-pessimism 1 --book-shrink 60 --book-decay 0.998 --book-smooth 0.3
+# play with it; --opening-moves 0 lets player 0 set its own order (the default 4 gives it a random order)
+build/bin/card_janggi_muzero_torch_arena --model net.pt --observe --opening-book data/book/opening_book.csv --book-belief \
+  --opening-moves 0 --opponent model:other.pt --opponent-observe --games 1000
+# study recorded openings: solve them, and get the best responses to a book
+build/bin/card_janggi_orders table --experience data/run/experience --book book.csv --br-out br.csv
+build/bin/card_janggi_orders stats --experience data/run/experience
+```
+
+Judge an opening strategy by its worst case, not only head to head:
+against fixed opponents a pure opening can do well by luck. Test it against
+exploiter books (`--br-out`) and the opponents' own orders at
+`--opening-moves 0`. Measured on `best_r9_step96000` (1000-2000 games each):
+
+| `best_r9_step96000` with | vs plain 96k | vs plain 132k | vs plain d256 | vs best-response books |
+|---|---|---|---|---|
+| its own search orders | 0.500 | 0.794 | 0.633 | 0.231 |
+| book (10 min of learning) | 0.466 | 0.618 | 0.469 | 0.442-0.511 |
+| book + belief | 0.633 | 0.659 | 0.557 | 0.567-0.642 |
+
+The other hidden cards are worth little. A search that sees the real cards
+once the opening order is spent gains only +22 Elo over book + belief.
+
 ## Tests
 
 ```sh

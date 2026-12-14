@@ -514,7 +514,7 @@ protected:
 // asks the network nothing; its result has 0 simulations (no value target,
 // see TrajectoryRecorder), the equilibrium's next-pick distribution as the
 // policy target, and an action drawn from the equilibrium mixed with the
-// book's exploration share when add_noise is set (self-play), from the
+// book's exploration share when explore is set (self-play), from the
 // equilibrium alone otherwise.
 //
 // With belief set (and an MCGS inner search), the search's root
@@ -526,8 +526,8 @@ protected:
 template <typename Game>
 struct CardJanggiBookSearch : Search<Game> {
   CardJanggiBookSearch(s::unique_ptr<Search<Game>> inner, s::shared_ptr<const CardJanggiOpeningBook> book, uint64_t seed,
-                       bool belief = false)
-  : mInner(s::move(inner)), mBook(s::move(book)), mRng(seed)
+                       bool belief = false, bool explore = false)
+  : mInner(s::move(inner)), mBook(s::move(book)), mRng(seed), mExplore(explore)
   {
     if (belief)
       if (auto* mcgs = dynamic_cast<MCGS<Game>*>(mInner.get())){
@@ -547,12 +547,14 @@ struct CardJanggiBookSearch : Search<Game> {
   Game belief_state(const Game& root){
     Game st = root;
     int me = root.to_play(), op = 1 - me;
-    st.determinize(me, mRng);
     const auto& g = root.game();
+    // measuring only: the real cards once the opponent's opening order is spent
+    if (mCheatReorders and not opening_order(g, op)) return st;
+    st.determinize(me, mRng);
     if (not opening_order(g, op)) return st;
     int shown = g.cards_played(op) + (g.front_revealed() and g.cards_played(op) < g.order_size(op));
     if (shown >= g.order_size(op)) return st;
-    s::vector<double> p = mBook->strategy(op);
+    s::vector<double> p = (mBeliefBook ? mBeliefBook : mBook)->strategy(op);
     const auto& real = g.order(op);
     double total = 0.;
     for (int o = 0; o < CardJanggiOpeningBook::N; ++o){
@@ -578,7 +580,7 @@ struct CardJanggiBookSearch : Search<Game> {
     int player = root.to_play();
     s::array<int8_t, 5> picks = root.picks();
     mTarget = mBook->pick_distribution(player, picks.data(), root.picked(), 0.);
-    mPlay = add_noise ? mBook->pick_distribution(player, picks.data(), root.picked(), mBook->config().explore) : mTarget;
+    mPlay = mExplore ? mBook->pick_distribution(player, picks.data(), root.picked(), mBook->config().explore) : mTarget;
   }
   bool step(InferenceRequests& requests) override { return mActive ? false : mInner->step(requests); }
   void receive(const InferenceResults& results) override { if (not mActive) mInner->receive(results); }
@@ -600,6 +602,14 @@ protected:
   s::mt19937_64                               mRng;
   bool                                        mActive = false;
   bool                                        mBelief = false;
+  bool                                        mExplore = false;
+public:
+  // cheating, for measurement: with belief, searches see the opponent's real
+  // cards once its opening order is spent
+  bool                                        mCheatReorders = false;
+  // with belief: the book the opponent is assumed to play, when it is not
+  // the one this search plays (an exploiter that knows its victim's book)
+  s::shared_ptr<const CardJanggiOpeningBook>  mBeliefBook;
   s::array<double, CardJanggiOpeningBook::CARDS> mTarget{}, mPlay{};
 };
 

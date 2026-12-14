@@ -151,7 +151,7 @@ int main(int argc, char** argv){
     s::cout << "[book] " << book->describe() << s::endl;
     return [book, dir, belief = book_belief](r::BasicTrainingLoop<Game>& loop){
       loop.set_search_wrapper([book, belief](s::unique_ptr<r::Search<Game>> inner, uint64_t seed){
-        return s::unique_ptr<r::Search<Game>>(s::make_unique<r::CardJanggiBookSearch<Game>>(s::move(inner), book, seed, belief));
+        return s::unique_ptr<r::Search<Game>>(s::make_unique<r::CardJanggiBookSearch<Game>>(s::move(inner), book, seed, belief, true));
       });
       loop.set_game_observer([book, dir](const r::Trajectory& t, bool loaded){
         if (loaded) return;
