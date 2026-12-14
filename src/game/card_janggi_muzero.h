@@ -143,6 +143,9 @@ struct CardJanggiMuZeroGame {
     mGame.determinize(observer, rng);
   }
 
+  // see CardJanggiGame::set_hidden_order
+  void set_hidden_order(int player, const Order& order){ mGame.set_hidden_order(player, order); }
+
   s::ostream& print(s::ostream& out) const {
     mGame.print(out);
     if (mSelected >= 0) out << "selected cell " << (int)mSelected << '\n';

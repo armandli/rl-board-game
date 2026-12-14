@@ -142,6 +142,10 @@ struct MCGS : Search<Game> {
       mFinished = true;
     }
   }
+  // see MCGSConfig::omniscient: a caller that determinizes the root itself
+  // (with a better belief than uniform) turns the search's own redrawing off
+  void set_omniscient(bool omniscient){ mConfig.omniscient = omniscient; }
+
 
   bool step(InferenceRequests& requests) override {
     if (mFinished) return false;

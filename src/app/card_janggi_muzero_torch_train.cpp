@@ -103,9 +103,13 @@ int main(int argc, char** argv){
   bool opening_book = false;
   r::CardJanggiOpeningBook::Config book_cfg;
   int book_init_files = 120;
+  bool book_belief = false;
   app.add_flag("--opening-book", opening_book,
                "Self-play and reanalyze play both opening orders from the equilibrium of the opening matrix game, "
                "re-solved from the results of recent games (saved in the data dir as opening_table.bin and opening_book.csv)");
+  app.add_flag("--book-belief", book_belief,
+               "Self-play and reanalyze searches draw the opponent's hidden opening order from the book's posterior "
+               "instead of uniformly (CardJanggiBookSearch belief)");
   app.add_option("--book-explore", book_cfg.explore, "Share of uniformly drawn opening orders in self-play")->capture_default_str();
   app.add_option("--book-update-games", book_cfg.update_games, "Games between solves of the opening book")->capture_default_str();
   app.add_option("--book-decay", book_cfg.decay, "Weight older games keep at each solve")->capture_default_str();
@@ -145,9 +149,9 @@ int main(int argc, char** argv){
     book->update();
     book->save(dir);
     s::cout << "[book] " << book->describe() << s::endl;
-    return [book, dir](r::BasicTrainingLoop<Game>& loop){
-      loop.set_search_wrapper([book](s::unique_ptr<r::Search<Game>> inner, uint64_t seed){
-        return s::unique_ptr<r::Search<Game>>(s::make_unique<r::CardJanggiBookSearch<Game>>(s::move(inner), book, seed));
+    return [book, dir, belief = book_belief](r::BasicTrainingLoop<Game>& loop){
+      loop.set_search_wrapper([book, belief](s::unique_ptr<r::Search<Game>> inner, uint64_t seed){
+        return s::unique_ptr<r::Search<Game>>(s::make_unique<r::CardJanggiBookSearch<Game>>(s::move(inner), book, seed, belief));
       });
       loop.set_game_observer([book, dir](const r::Trajectory& t, bool loaded){
         if (loaded) return;

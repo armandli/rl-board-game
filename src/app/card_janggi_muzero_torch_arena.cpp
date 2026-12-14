@@ -53,7 +53,7 @@ struct Network {
 
 Network load_network(const s::string& file, const Enc& enc, const r::MCGSConfig& search, int games,
                      int simulations, t::Device device, int determinizations = 1,
-                     const s::vector<s::string>& ensemble = {}, const s::string& book_file = ""){
+                     const s::vector<s::string>& ensemble = {}, const s::string& book_file = "", bool belief = false){
   int64_t pool = 2 * ((int64_t)games * (simulations + 1) + 4096);
   auto model = [&](const s::string& f){
     auto m = s::make_shared<lt::ModelInference>(lt::load_model_config(f), device, device.is_cuda() ? t::kHalf : t::kFloat, pool);
@@ -81,13 +81,13 @@ Network load_network(const s::string& file, const Enc& enc, const r::MCGSConfig&
       parts.push_back(s::make_unique<r::MCGS<Game>>(&enc, latent, search, seed * 1000003ULL + i));
     return s::make_unique<r::EnsembleSearch<Game>>(s::move(parts));
   };
-  auto make_search = [make_inner, book](uint64_t seed) -> s::unique_ptr<r::Search<Game>> {
+  auto make_search = [make_inner, book, belief](uint64_t seed) -> s::unique_ptr<r::Search<Game>> {
     if (not book) return make_inner(seed);
-    return s::make_unique<r::CardJanggiBookSearch<Game>>(make_inner(seed), book, seed ^ 0x5bd1e995ULL);
+    return s::make_unique<r::CardJanggiBookSearch<Game>>(make_inner(seed), book, seed ^ 0x5bd1e995ULL, belief);
   };
   s::string name = sf::path(file).stem().string();
   for (const s::string& f : ensemble) name += "+" + sf::path(f).stem().string();
-  if (book) name += "+book";
+  if (book) name += belief ? "+bookbelief" : "+book";
   n.agent = s::make_unique<r::NetworkAgent<Game>>(name, n.inference.get(), make_search,
                                                   simulations);
   return n;
@@ -183,7 +183,7 @@ int main(int argc, char** argv){
   s::vector<s::string> ensemble;
   size_t probe_positions = 50000;
   s::string book_file, opponent_book_file;
-  bool omniscient = false;
+  bool omniscient = false, book_belief = false, opponent_book_belief = false;
 
   CLI::App app{"Card Janggi arena for LibTorch MuZero models"};
   app.add_option("--model", models, "Model files to rate")->delimiter(',');
@@ -215,6 +215,9 @@ int main(int argc, char** argv){
                  "use with --opening-moves 0 so player 0 sets its own order");
   app.add_flag("--omniscient", omniscient, "The --model networks search the real state, the opponent's hidden cards included "
                "(cheating, to measure what the hidden information is worth)");
+  app.add_flag("--book-belief", book_belief, "With --opening-book: searches draw the opponent's hidden opening order from the book's posterior "
+               "instead of uniformly (CardJanggiBookSearch belief)");
+  app.add_flag("--opponent-book-belief", opponent_book_belief, "The same for model: opponents");
   app.add_option("--opponent-opening-book", opponent_book_file, "The same for model: opponents");
   app.add_option("--value-probe", probe, "Instead of games: score the models' values on this experience directory");
   app.add_option("--probe-positions", probe_positions, "Recent positions the value probe reads")->capture_default_str();
@@ -253,7 +256,7 @@ int main(int argc, char** argv){
     msearch.secret_prior = secret_prior;
     msearch.secret_temperature = secret_temperature;
     msearch.omniscient = omniscient;
-    Network net = load_network(file, enc, msearch, games, simulations, device, determinizations, ensemble, book_file);
+    Network net = load_network(file, enc, msearch, games, simulations, device, determinizations, ensemble, book_file, book_belief);
     for (const s::string& spec : opponents){
       Network other;
       s::unique_ptr<r::Agent<Game>> baseline;
@@ -264,7 +267,7 @@ int main(int argc, char** argv){
         osearch.observe = opponent_observe;
         osearch.secret_prior = opponent_secret_prior;
         osearch.secret_temperature = opponent_secret_temperature;
-        other = load_network(spec.substr(6), enc, osearch, games, sims, device, opponent_determinizations, {}, opponent_book_file);
+        other = load_network(spec.substr(6), enc, osearch, games, sims, device, opponent_determinizations, {}, opponent_book_file, opponent_book_belief);
         if (spec.substr(6) == file)
           other.agent->set_name(other.agent->name() + s::format("@{}{}{}{}x{}", sims, opponent_observe ? "obs" : "", opponent_secret_prior ? "sp" : "",
                                                                 opponent_secret_temperature > 0.f ? s::format("st{}", opponent_secret_temperature) : "",

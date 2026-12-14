@@ -255,6 +255,15 @@ struct CardJanggiGame {
     }
   }
 
+  // replaces the cards of player's current order that observer cannot see
+  // (see determinize) with those of order, which must agree with the cards
+  // observer can see
+  void set_hidden_order(int player, const Order& order){
+    int shown = mPos[player] + (front_revealed() and mPos[player] < mLen[player]);
+    for (int i = 0; i < shown; ++i) assert(order[i] == mOrder[player][i]);
+    for (int i = shown; i < mLen[player]; ++i) mOrder[player][i] = order[i];
+  }
+
   static int move_action(int from, int to){ return from * NUM_CELLS + to; }
   static int order_action(const Order& order){ return FIRST_ORDER + encode_order(order); }
 

@@ -240,3 +240,31 @@ TEST(CardJanggiOpeningBook, ExploresBestResponses){
   }
   EXPECT_GT(book.strategy(1)[5], 0.9);
 }
+
+TEST(CardJanggiOpeningBook, BeliefDrawsTheOpponentOpeningFromTheBook){
+  auto book = s::make_shared<Book>();
+  s::vector<double> p0(N, 1. / N), p1(N, 0.);
+  p1[101] = 1.;  // player 1 always plays order 101
+  book->set_strategies(p0, p1);
+  r::CardJanggiBookSearch<Game> search(s::make_unique<CountingSearch>(), book, 11);
+  auto o100 = Game::Inner::decode_order(100), o101 = Game::Inner::decode_order(101);
+  ASSERT_EQ(o100[0], o101[0]);  // same front card, so 101 agrees with what player 0 sees
+  Game g;
+  play_order(g, 37);
+  play_order(g, 100);
+  ASSERT_EQ(g.to_play(), 0);
+  for (int rep = 0; rep < 20; ++rep){
+    Game st = search.belief_state(g);
+    for (int i = 0; i < 4; ++i) EXPECT_EQ(st.game().order(1)[i], o101[i]);
+    EXPECT_EQ(Game::Inner::encode_order(st.game().order(0)), 37);  // own cards untouched
+  }
+  // an opponent order the book never plays: back to the uniform redrawing
+  s::vector<double> other(N, 0.);
+  int far = -1;
+  for (int o = 0; o < N and far < 0; ++o)
+    if (Game::Inner::decode_order(o)[0] != o100[0]) far = o;
+  other[far] = 1.;
+  book->set_strategies(p0, other);
+  Game st = search.belief_state(g);
+  EXPECT_EQ(st.game().order(1)[0], o100[0]);
+}

@@ -22,6 +22,7 @@
 #include <card_janggi_muzero.h>
 
 #include <experience/trajectory.h>
+#include <search/mcgs.h>
 #include <search/search.h>
 
 namespace rlbg {
@@ -515,15 +516,63 @@ protected:
 // policy target, and an action drawn from the equilibrium mixed with the
 // book's exploration share when add_noise is set (self-play), from the
 // equilibrium alone otherwise.
+//
+// With belief set (and an MCGS inner search), the search's root
+// determinization draws the opponent's hidden opening order from the book's
+// posterior, the equilibrium restricted to the orders that agree with the
+// cards already shown, instead of uniformly: the belief a player holds about
+// an opponent who plays the equilibrium (a public belief state, as in ReBeL).
+// Every other hidden card is still drawn uniformly.
 template <typename Game>
 struct CardJanggiBookSearch : Search<Game> {
-  CardJanggiBookSearch(s::unique_ptr<Search<Game>> inner, s::shared_ptr<const CardJanggiOpeningBook> book, uint64_t seed)
-  : mInner(s::move(inner)), mBook(s::move(book)), mRng(seed) {}
+  CardJanggiBookSearch(s::unique_ptr<Search<Game>> inner, s::shared_ptr<const CardJanggiOpeningBook> book, uint64_t seed,
+                       bool belief = false)
+  : mInner(s::move(inner)), mBook(s::move(book)), mRng(seed)
+  {
+    if (belief)
+      if (auto* mcgs = dynamic_cast<MCGS<Game>*>(mInner.get())){
+        mcgs->set_omniscient(true);
+        mBelief = true;
+      }
+  }
+
+  // whether player's current order is their opening order
+  static bool opening_order(const typename Game::Inner& g, int player){
+    if (player == 1) return g.order_size(1) == CardJanggiOpeningBook::PICKS;
+    return g.order_size(0) == CardJanggiOpeningBook::CARDS and g.cards_played(0) == (g.plies() + 1) / 2 and g.plies() <= 9;
+  }
+
+  // root redrawn for the player to move: the opponent's opening order from
+  // the book's posterior, everything else uniformly
+  Game belief_state(const Game& root){
+    Game st = root;
+    int me = root.to_play(), op = 1 - me;
+    st.determinize(me, mRng);
+    const auto& g = root.game();
+    if (not opening_order(g, op)) return st;
+    int shown = g.cards_played(op) + (g.front_revealed() and g.cards_played(op) < g.order_size(op));
+    if (shown >= g.order_size(op)) return st;
+    s::vector<double> p = mBook->strategy(op);
+    const auto& real = g.order(op);
+    double total = 0.;
+    for (int o = 0; o < CardJanggiOpeningBook::N; ++o){
+      const auto& ord = CardJanggiOpeningBook::order_table()[o];
+      bool match = true;
+      for (int i = 0; i < shown and match; ++i) match = ord[i] == real[i];
+      if (not match) p[o] = 0.;
+      total += p[o];
+    }
+    if (total <= 0.) return st;  // not a book player: keep the uniform draw
+    s::discrete_distribution<int> d(p.begin(), p.end());
+    st.set_hidden_order(op, CardJanggiOpeningBook::order_table()[d(mRng)]);
+    return st;
+  }
 
   void start(const Game& root, int num_simulations, bool add_noise) override {
     mActive = not root.is_terminal() and root.step() == Game::Step::Order and root.game().opening();
     if (not mActive){
-      mInner->start(root, num_simulations, add_noise);
+      if (mBelief and not root.is_terminal()) mInner->start(belief_state(root), num_simulations, add_noise);
+      else                                    mInner->start(root, num_simulations, add_noise);
       return;
     }
     int player = root.to_play();
@@ -550,6 +599,7 @@ protected:
   s::shared_ptr<const CardJanggiOpeningBook>  mBook;
   s::mt19937_64                               mRng;
   bool                                        mActive = false;
+  bool                                        mBelief = false;
   s::array<double, CardJanggiOpeningBook::CARDS> mTarget{}, mPlay{};
 };
 
