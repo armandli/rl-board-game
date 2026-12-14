@@ -197,3 +197,10 @@ if(TARGET rlbg_libtorch)
 
   target_link_libraries(muzero_torch_average rlbg_libtorch CLI11::CLI11)
 endif()
+
+# Card Janggi card order studies on recorded games
+add_executable(card_janggi_orders card_janggi_orders.cpp)
+
+set_property(TARGET card_janggi_orders PROPERTY CXX_STANDARD 26)
+
+target_link_libraries(card_janggi_orders util game selfplay_core CLI11::CLI11)

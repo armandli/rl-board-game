@@ -115,6 +115,15 @@ struct BasicTrainingLoop {
   // called on the evaluator before it starts, e.g. to add baselines
   void set_evaluator_setup(EvaluatorSetup setup){ mEvaluatorSetup = s::move(setup); }
 
+  // wraps every self-play and reanalyze search (not the evaluator's), e.g.
+  // to play some positions from a book
+  using SearchWrapper = s::function<s::unique_ptr<Search<Game>>(s::unique_ptr<Search<Game>>, uint64_t seed)>;
+  void set_search_wrapper(SearchWrapper wrapper){ mSearchWrapper = s::move(wrapper); }
+  // sees every game: those loaded from experience at the start (loaded
+  // true), then each finished self-play game, from the actor threads
+  using GameObserver = s::function<void(const Trajectory&, bool loaded)>;
+  void set_game_observer(GameObserver observer){ mGameObserver = s::move(observer); }
+
   void run(const s::atomic<bool>& interrupt){
     const BasicTrainingLoopConfig& c = mConfig;
     TrainingBackend& backend = *mBackend;
@@ -140,8 +149,11 @@ struct BasicTrainingLoop {
 
     TieredReplayBuffer replay(c.replay_capacity, c.replay_archive, c.archive_keep_prob, seed ^ 0x9e3779b97f4a7c15ULL);
     BinaryExperienceStore store((data / "experience").string());
+    ObservingStore observed(&store, mGameObserver ? &mGameObserver : nullptr);
     if (c.resume){
       auto trajectories = store.load_recent(c.replay_capacity + (c.replay_archive > 0 ? (size_t)((double)c.replay_archive / c.archive_keep_prob) : 0));
+      if (mGameObserver)
+        for (const auto& t : trajectories) mGameObserver(*t, true);
       for (auto& t : trajectories) replay.add(t);
       if (not trajectories.empty())
         s::cout << "[train] loaded " << replay.num_games() << " games, " << replay.num_positions()
@@ -160,6 +172,9 @@ struct BasicTrainingLoop {
     SearchFactory<Game> make_search = [this, latent_size, sc = c.search](uint64_t seed){
       return s::unique_ptr<Search<Game>>(s::make_unique<MCGS<Game>>(mEncoder, latent_size, sc, seed));
     };
+    SearchFactory<Game> make_play_search = make_search;
+    if (mSearchWrapper)
+      make_play_search = [this, make_search](uint64_t seed){ return mSearchWrapper(make_search(seed), seed ^ 0x5bd1e995ULL); };
 
     int hw = (int)s::max(1u, s::thread::hardware_concurrency());
     int actors = c.num_actors > 0 ? c.num_actors : s::max(1, hw - 2 - (c.evaluate ? 1 : 0));
@@ -185,7 +200,7 @@ struct BasicTrainingLoop {
       uint64_t aseed = rng();
       if (i < actors - reanalyzers){
         threads.emplace_back([&, aseed, i]{
-          SelfPlayActor<Game> actor(c.selfplay, mEncoder, &server, make_search, &replay, &store, &stats,
+          SelfPlayActor<Game> actor(c.selfplay, mEncoder, &server, make_play_search, &replay, &observed, &stats,
                                     [&]{ return server.weights_version(); }, aseed);
           s::shared_ptr<SnapshotInference> opponent;
           if (i < league){
@@ -210,7 +225,7 @@ struct BasicTrainingLoop {
         });
       } else {
         threads.emplace_back([&, aseed]{
-          ReanalyzeActor<Game> actor(c.selfplay, &server, make_search, &replay, &stats,
+          ReanalyzeActor<Game> actor(c.selfplay, &server, make_play_search, &replay, &stats,
                                      [&]{ return server.weights_version(); }, aseed);
           // reanalyze pauses with self-play: the learner is behind and needs
           // the GPU, and no search tree grows while others wait (backends may
@@ -366,6 +381,21 @@ protected:
   const Encoder<Game>*           mEncoder;
   s::shared_ptr<TrainingBackend> mBackend;
   EvaluatorSetup                 mEvaluatorSetup;
+  SearchWrapper                  mSearchWrapper;
+  GameObserver                   mGameObserver;
+
+  // passes every written game to the observer
+  struct ObservingStore : ExperienceStore {
+    ObservingStore(ExperienceStore* inner, const GameObserver* observer) : mInner(inner), mObserver(observer) {}
+    void write(const Trajectory& t) override {
+      mInner->write(t);
+      if (mObserver) (*mObserver)(t, false);
+    }
+    void flush() override { mInner->flush(); }
+    s::vector<s::shared_ptr<Trajectory>> load_recent(size_t max_positions) override { return mInner->load_recent(max_positions); }
+    ExperienceStore*    mInner;
+    const GameObserver* mObserver;
+  };
 };
 
 }  // namespace rlbg

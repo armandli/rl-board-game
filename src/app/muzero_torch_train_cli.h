@@ -158,7 +158,8 @@ inline CLI::Option_group* add_training_options(CLI::App& app, lt::TrainingConfig
 // interrupted
 template <typename Game>
 int run_training(CLI::App& app, lt::TrainingConfig& cfg, const s::string& root, bool print_config, const r::Encoder<Game>& encoder,
-                 s::function<void(r::BasicSnapshotEvaluator<Game>&)> evaluator_setup = {}){
+                 s::function<void(r::BasicSnapshotEvaluator<Game>&)> evaluator_setup = {},
+                 s::function<void(r::BasicTrainingLoop<Game>&)> loop_setup = {}){
   cfg.search.root = root == "gumbel" ? r::MCGSConfig::Root::Gumbel : r::MCGSConfig::Root::PUCT;
 
   if (print_config){
@@ -186,6 +187,7 @@ int run_training(CLI::App& app, lt::TrainingConfig& cfg, const s::string& root, 
             << backend->latent_pool() * cfg.model.num_tokens * cfg.model.dims * 2 / (1 << 20) << " MB)" << s::endl;
   r::BasicTrainingLoop<Game> loop(cfg, &encoder, backend);
   if (evaluator_setup) loop.set_evaluator_setup(evaluator_setup);
+  if (loop_setup) loop_setup(loop);
   loop.run(interrupted);
   return 0;
 }

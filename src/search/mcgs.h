@@ -53,6 +53,10 @@ struct MCGSConfig {
   // 1 / secret_temperature instead of taken as the best, so the orders a
   // player sets stay a mixed strategy outside self-play too
   float secret_temperature = 0.f;
+  // games with hidden information: search the real state, hidden cards
+  // included, instead of a determinization. Cheating; only for measuring
+  // what the hidden information is worth
+  bool  omniscient = false;
 };
 
 // for each of num_simulations simulations, the visit count the root action
@@ -127,7 +131,7 @@ struct MCGS : Search<Game> {
     // a game with hidden information: search a state the player to move
     // cannot tell from the real one, not the real one (one determinization)
     if constexpr (requires(Game& g, s::mt19937_64& rng){ g.determinize(0, rng); })
-      mNodes[0].state.determinize(root.to_play(), mRng);
+      if (not mConfig.omniscient) mNodes[0].state.determinize(root.to_play(), mRng);
 
     ActionList<Game::NUM_ACTIONS> legal;
     root.legal_actions(legal);

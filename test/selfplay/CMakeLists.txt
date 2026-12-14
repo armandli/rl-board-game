@@ -7,6 +7,7 @@ rlbg_add_test(selfplay_test
     recorder_test.cpp
     inference_server_test.cpp
     actor_test.cpp
+    card_janggi_opening_book_test.cpp
   LIBS selfplay
   MLX
 )

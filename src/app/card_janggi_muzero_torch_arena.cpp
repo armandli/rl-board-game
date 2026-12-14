@@ -33,6 +33,7 @@
 #include <search/ensemble_search.h>
 #include <search/ensemble_inference.h>
 #include <search/mcgs.h>
+#include <selfplay/card_janggi_opening_book.h>
 
 namespace s = std;
 namespace sf = std::filesystem;
@@ -52,7 +53,7 @@ struct Network {
 
 Network load_network(const s::string& file, const Enc& enc, const r::MCGSConfig& search, int games,
                      int simulations, t::Device device, int determinizations = 1,
-                     const s::vector<s::string>& ensemble = {}){
+                     const s::vector<s::string>& ensemble = {}, const s::string& book_file = ""){
   int64_t pool = 2 * ((int64_t)games * (simulations + 1) + 4096);
   auto model = [&](const s::string& f){
     auto m = s::make_shared<lt::ModelInference>(lt::load_model_config(f), device, device.is_cuda() ? t::kHalf : t::kFloat, pool);
@@ -68,15 +69,25 @@ Network load_network(const s::string& file, const Enc& enc, const r::MCGSConfig&
     n.inference = s::make_shared<r::EnsembleInference>(s::move(members));
   }
   int latent = n.inference->latent_size();
-  auto make_search = [&enc, latent, search, determinizations](uint64_t seed) -> s::unique_ptr<r::Search<Game>> {
+  s::shared_ptr<r::CardJanggiOpeningBook> book;
+  if (not book_file.empty()){
+    book = s::make_shared<r::CardJanggiOpeningBook>();
+    book->load_strategies(book_file);
+  }
+  auto make_inner = [&enc, latent, search, determinizations](uint64_t seed) -> s::unique_ptr<r::Search<Game>> {
     if (determinizations <= 1) return s::make_unique<r::MCGS<Game>>(&enc, latent, search, seed);
     s::vector<s::unique_ptr<r::Search<Game>>> parts;
     for (int i = 0; i < determinizations; ++i)
       parts.push_back(s::make_unique<r::MCGS<Game>>(&enc, latent, search, seed * 1000003ULL + i));
     return s::make_unique<r::EnsembleSearch<Game>>(s::move(parts));
   };
+  auto make_search = [make_inner, book](uint64_t seed) -> s::unique_ptr<r::Search<Game>> {
+    if (not book) return make_inner(seed);
+    return s::make_unique<r::CardJanggiBookSearch<Game>>(make_inner(seed), book, seed ^ 0x5bd1e995ULL);
+  };
   s::string name = sf::path(file).stem().string();
   for (const s::string& f : ensemble) name += "+" + sf::path(f).stem().string();
+  if (book) name += "+book";
   n.agent = s::make_unique<r::NetworkAgent<Game>>(name, n.inference.get(), make_search,
                                                   simulations);
   return n;
@@ -171,6 +182,8 @@ int main(int argc, char** argv){
   float secret_temperature = 0.f, opponent_secret_temperature = 0.f;
   s::vector<s::string> ensemble;
   size_t probe_positions = 50000;
+  s::string book_file, opponent_book_file;
+  bool omniscient = false;
 
   CLI::App app{"Card Janggi arena for LibTorch MuZero models"};
   app.add_option("--model", models, "Model files to rate")->delimiter(',');
@@ -197,6 +210,12 @@ int main(int argc, char** argv){
   app.add_option("--ensemble", ensemble, "More model files whose policies and values the --model networks average (EnsembleInference, needs --observe)");
   app.add_option("--secret-temperature", secret_temperature, "Above 0, card orders are drawn from the improved policy at this temperature (MCGSConfig::secret_temperature)")->capture_default_str();
   app.add_option("--opponent-secret-temperature", opponent_secret_temperature, "The same for model: opponents")->capture_default_str();
+  app.add_option("--opening-book", book_file,
+                 "The --model networks play both opening orders from this opening_book.csv (CardJanggiOpeningBook); "
+                 "use with --opening-moves 0 so player 0 sets its own order");
+  app.add_flag("--omniscient", omniscient, "The --model networks search the real state, the opponent's hidden cards included "
+               "(cheating, to measure what the hidden information is worth)");
+  app.add_option("--opponent-opening-book", opponent_book_file, "The same for model: opponents");
   app.add_option("--value-probe", probe, "Instead of games: score the models' values on this experience directory");
   app.add_option("--probe-positions", probe_positions, "Recent positions the value probe reads")->capture_default_str();
   CLI11_PARSE(app, argc, argv);
@@ -233,7 +252,8 @@ int main(int argc, char** argv){
     msearch.observe = observe;
     msearch.secret_prior = secret_prior;
     msearch.secret_temperature = secret_temperature;
-    Network net = load_network(file, enc, msearch, games, simulations, device, determinizations, ensemble);
+    msearch.omniscient = omniscient;
+    Network net = load_network(file, enc, msearch, games, simulations, device, determinizations, ensemble, book_file);
     for (const s::string& spec : opponents){
       Network other;
       s::unique_ptr<r::Agent<Game>> baseline;
@@ -244,7 +264,7 @@ int main(int argc, char** argv){
         osearch.observe = opponent_observe;
         osearch.secret_prior = opponent_secret_prior;
         osearch.secret_temperature = opponent_secret_temperature;
-        other = load_network(spec.substr(6), enc, osearch, games, sims, device, opponent_determinizations);
+        other = load_network(spec.substr(6), enc, osearch, games, sims, device, opponent_determinizations, {}, opponent_book_file);
         if (spec.substr(6) == file)
           other.agent->set_name(other.agent->name() + s::format("@{}{}{}{}x{}", sims, opponent_observe ? "obs" : "", opponent_secret_prior ? "sp" : "",
                                                                 opponent_secret_temperature > 0.f ? s::format("st{}", opponent_secret_temperature) : "",
@@ -258,7 +278,7 @@ int main(int argc, char** argv){
       s::mt19937_64 match_rng(seed);
       r::MatchResult res = r::play_match<Game>(*net.agent, *opponent, games, opening_moves, match_rng);
       double score = res.score();
-      s::string name = sf::path(file).stem().string();
+      s::string name = sf::path(file).stem().string() + (omniscient ? "+omni" : "");
       s::cout << s::format("{:<22} vs {:<20} {:>4}-{:>3}-{:<4} score {:.3f} elo {:+.0f}", name, opponent->name(),
                            res.wins, res.draws, res.losses, score, elo_diff(score, games)) << s::endl;
       if (out.is_open())

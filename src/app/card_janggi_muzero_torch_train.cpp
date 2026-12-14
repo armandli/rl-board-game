@@ -5,6 +5,12 @@
 // (self-play, reanalyze, evaluation and the rollout baseline) redraws them at
 // its root. --rules picks the goal rule; every other option is shared with
 // the othello trainer, see --print-config.
+//
+// --opening-book plays both opening card orders of every self-play game from
+// an equilibrium of the opening matrix game, solved from the results of
+// recent games (CardJanggiOpeningBook), instead of from the search.
+#include <iostream>
+#include <memory>
 #include <string>
 
 #include <CLI/CLI.hpp>
@@ -15,6 +21,7 @@
 
 #include <evaluation/agents.h>
 #include <evaluation/basic_snapshot_evaluator.h>
+#include <selfplay/card_janggi_opening_book.h>
 
 #include "muzero_torch_train_cli.h"
 
@@ -93,6 +100,24 @@ int main(int argc, char** argv){
                  "Simulations of a second UCT random playout baseline every snapshot also plays, "
                  "a yardstick once mcts_rollout is beaten; 0 for none")->capture_default_str();
 
+  bool opening_book = false;
+  r::CardJanggiOpeningBook::Config book_cfg;
+  int book_init_files = 120;
+  app.add_flag("--opening-book", opening_book,
+               "Self-play and reanalyze play both opening orders from the equilibrium of the opening matrix game, "
+               "re-solved from the results of recent games (saved in the data dir as opening_table.bin and opening_book.csv)");
+  app.add_option("--book-explore", book_cfg.explore, "Share of uniformly drawn opening orders in self-play")->capture_default_str();
+  app.add_option("--book-update-games", book_cfg.update_games, "Games between solves of the opening book")->capture_default_str();
+  app.add_option("--book-decay", book_cfg.decay, "Weight older games keep at each solve")->capture_default_str();
+  app.add_option("--book-shrink", book_cfg.shrink, "Pseudo games of the row + column model in each cell")->capture_default_str();
+  app.add_option("--book-smooth", book_cfg.smooth, "Weight of each new solution in the book's running average (1: the last alone)")->capture_default_str();
+  app.add_option("--book-pessimism", book_cfg.pessimism, "Robust solve: each player's table moves against it by this / sqrt(games + shrink)")->capture_default_str();
+  app.add_option("--book-br-share", book_cfg.br_share, "Share of the exploration drawn from best responses to the book")->capture_default_str();
+  app.add_option("--book-br-orders", book_cfg.br_orders, "Best responses per player that exploration draws from")->capture_default_str();
+  app.add_option("--book-iterations", book_cfg.iterations, "Regret matching+ iterations per solve")->capture_default_str();
+  app.add_option("--book-init-files", book_init_files,
+                 "Without a saved table, the newest experience files of the data dir that seed it")->capture_default_str();
+
   CLI11_PARSE(app, argc, argv);
 
   auto setup = [&]<typename Game>(){
@@ -101,9 +126,45 @@ int main(int argc, char** argv){
         ev.add_baseline([strong_rollout](uint64_t seed){ return s::make_unique<r::RolloutMCTSAgent<Game>>(strong_rollout, seed); });
     };
   };
+  auto book_setup = [&]<typename Game>() -> s::function<void(r::BasicTrainingLoop<Game>&)> {
+    if (not opening_book or print_config) return {};
+    auto book = s::make_shared<r::CardJanggiOpeningBook>(book_cfg);
+    s::string dir = cfg.data_dir;
+    if (book->load_table(dir)) s::cout << "[book] resumed the opening table of " << dir << s::endl;
+    else {
+      long n = 0;
+      r::CardJanggiOpeningBook::read_experience(dir + "/experience", book_init_files, [&](const s::vector<int16_t>& actions, int outcome){
+        int a, b;
+        if (r::CardJanggiOpeningBook::opening_orders<Game>(actions, a, b)){
+          book->add(a, b, outcome);
+          ++n;
+        }
+      });
+      s::cout << "[book] seeded the opening table with " << n << " games" << s::endl;
+    }
+    book->update();
+    book->save(dir);
+    s::cout << "[book] " << book->describe() << s::endl;
+    return [book, dir](r::BasicTrainingLoop<Game>& loop){
+      loop.set_search_wrapper([book](s::unique_ptr<r::Search<Game>> inner, uint64_t seed){
+        return s::unique_ptr<r::Search<Game>>(s::make_unique<r::CardJanggiBookSearch<Game>>(s::move(inner), book, seed));
+      });
+      loop.set_game_observer([book, dir](const r::Trajectory& t, bool loaded){
+        if (loaded) return;
+        if (book->add_game<Game>(t)){
+          book->update();
+          book->save(dir);
+          s::cout << "[book] solve " << book->solves() << ": " << book->describe() << s::endl;
+        }
+      });
+    };
+  };
+
   if (rules == "king")
     return ra::run_training<r::CardJanggiKingGoalMuZero>(app, cfg, root, print_config, king_encoder,
-                                                         setup.template operator()<r::CardJanggiKingGoalMuZero>());
+                                                         setup.template operator()<r::CardJanggiKingGoalMuZero>(),
+                                                         book_setup.template operator()<r::CardJanggiKingGoalMuZero>());
   return ra::run_training<r::CardJanggiMuZero>(app, cfg, root, print_config, encoder,
-                                               setup.template operator()<r::CardJanggiMuZero>());
+                                               setup.template operator()<r::CardJanggiMuZero>(),
+                                               book_setup.template operator()<r::CardJanggiMuZero>());
 }
