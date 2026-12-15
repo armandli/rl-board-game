@@ -8,6 +8,7 @@
 #include <ostream>
 
 #include <card_janggi.h>
+#include <card_janggi_solver.h>
 #include <muzero_game.h>
 
 namespace rlbg {
@@ -145,6 +146,13 @@ struct CardJanggiMuZeroGame {
 
   // see CardJanggiGame::set_hidden_order
   void set_hidden_order(int player, const Order& order){ mGame.set_hidden_order(player, order); }
+
+  // the forced result for the player to move within plies moves, +1 or -1, 0
+  // when neither is proven; all cards are taken as known (CardJanggiSolver)
+  using Solver = CardJanggiSolver<R>;
+  int solve(Solver& solver, int plies) const {
+    return solver.solve(mGame, plies, mSelected, mPicked > 0 ? mPicks[0] : -1);
+  }
 
   s::ostream& print(s::ostream& out) const {
     mGame.print(out);

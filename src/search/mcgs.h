@@ -57,7 +57,19 @@ struct MCGSConfig {
   // included, instead of a determinization. Cheating; only for measuring
   // what the hidden information is worth
   bool  omniscient = false;
+  // games with an exact solver (Game::Solver): every new node is first
+  // solved this many plies deep in the searched state, and a proven win or
+  // loss ends the line like a finished game, with no network call. 0: off
+  int   solve_plies = 0;
 };
+
+// the solver type of games that have one
+struct NoSolver {};
+template <typename Game>
+struct GameSolver { using type = NoSolver; };
+template <typename Game>
+  requires requires { typename Game::Solver; }
+struct GameSolver<Game> { using type = typename Game::Solver; };
 
 // for each of num_simulations simulations, the visit count the root action
 // it visits must have; the root picks the best scored action with that
@@ -245,6 +257,14 @@ protected:
     return (int)mNodes.size() - 1;
   }
 
+  // the proven result of a state for its player to move, 0 for none
+  int solve(const Game& g){
+    if constexpr (requires { typename Game::Solver; }){
+      if (mConfig.solve_plies <= 0) return 0;
+      return g.solve(mSolver, mConfig.solve_plies);
+    } else return 0;
+  }
+
   void expand(int n, const latent_t* latent, const float* logits, float value){
     Node& node = mNodes[n];
     node.latent = (int)(mLatents.size() / mLatentSize);
@@ -323,6 +343,15 @@ protected:
         int c = new_node(g);
         mEdges[e].child = c;
         if (terminal){
+          backup();
+          return false;
+        }
+        if (int v = solve(mNodes[c].state)){
+          // not in the table: solving again costs less than a network call,
+          // and a proven edge needs its own reward
+          mNodes[c].terminal = true;
+          mNodes[c].visits = 1;
+          mEdges[e].reward = (float)(mNodes[c].state.to_play() == mover ? v : -v);
           backup();
           return false;
         }
@@ -619,6 +648,7 @@ protected:
   s::vector<int>               mSchedule;
   s::vector<float>             mScratch;
   s::vector<float>             mPriors;
+  typename GameSolver<Game>::type mSolver;
 };
 
 }  // namespace rlbg

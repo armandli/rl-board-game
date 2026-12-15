@@ -317,6 +317,44 @@ struct CardJanggiStub : r::Inference {
   int num_actions() const override { return r::CardJanggiMuZero::NUM_ACTIONS; }
 };
 
+// with solve_plies, a search plays forced wins out: the actions it picks keep
+// a win proven, whatever the network says
+TEST(MCGS, SolvePliesPlaysForcedWins){
+  using CJ = r::CardJanggiMuZero;
+  r::CardJanggiEncoder<> enc;
+  CardJanggiStub model(enc.observation_size());
+  r::MCGSConfig c = config(r::MCGSConfig::Root::Gumbel);
+  c.observe = true;
+  c.omniscient = true;  // the searched cards are the real ones
+  c.solve_plies = 5;
+  std::mt19937_64 rng(11);
+  CJ::Solver solver;
+  r::ActionList<CJ::NUM_ACTIONS> legal;
+  int found = 0;
+  for (int i = 0; i < 400 and found < 60; ++i){
+    CJ g;
+    while (not g.is_terminal()){
+      if (g.step() == r::CardJanggiStep::Select and g.solve(solver, 1) == 0 and g.solve(solver, 5) == 1){
+        ++found;
+        CJ h = g;
+        for (int k = 0; k < 2; ++k){
+          r::MCGS<CJ> search(&enc, model.latent_size(), c, 5 + i);
+          search.start(h, 64, false);
+          run(search, model);
+          h.apply(search.result(0.f).action);
+          // the mover still wins, seen from whoever is to act next (the mover
+          // again after selecting a piece or spending its last card)
+          ASSERT_EQ(h.solve(solver, k == 0 ? 5 : 4), h.to_play() == g.to_play() ? 1 : -1) << g;
+        }
+        break;
+      }
+      g.legal_actions(legal);
+      g.apply(legal[(int)(rng() % legal.size)]);
+    }
+  }
+  EXPECT_GE(found, 20);
+}
+
 // with secret_prior the opponent's order picks below the root keep their
 // visits in proportion to the prior; without it they chase the values
 TEST(MCGS, SecretPriorMakesOpponentOrdersChanceNodes){
