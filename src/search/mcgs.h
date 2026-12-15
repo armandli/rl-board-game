@@ -31,6 +31,10 @@ struct MCGSConfig {
   float maxvisit_init = 50.f;  // c_visit
   float value_scale = 0.1f;    // c_scale
   bool  rescale_values = true; // min-max normalize completed Q per node
+  // result's root value: the completed Q under the improved policy, the value
+  // of playing on as the search advises, instead of the mean over all
+  // simulations, which counts the actions tried and rejected
+  bool  improved_value = false;
   // AlphaZero / MuZero PUCT
   float puct_c = 1.25f;
   float dirichlet_alpha = 0.3f;
@@ -627,6 +631,7 @@ protected:
     const Node& root = mNodes[0];
     int sum_visits, max_visits;
     completed_q(0, mRootPrior.data(), mScratch, sum_visits, max_visits);
+    if (mConfig.improved_value) mPriors = mScratch;
     sigma(mScratch, max_visits);
     // action: the best scored among the most visited (the last survivors of
     // sequential halving)
@@ -652,6 +657,10 @@ protected:
     for (float& x : mScratch) sum += (x = s::exp(x - mx));
     for (int i = 0; i < root.edge_count; ++i)
       r.policy[mEdges[root.edge_begin + i].action] = mScratch[i] / sum;
+    if (mConfig.improved_value){
+      r.root_value = 0.f;
+      for (int i = 0; i < root.edge_count; ++i) r.root_value += mScratch[i] / sum * mPriors[i];
+    }
   }
 
   void puct_result(SearchResult& r, float temperature){

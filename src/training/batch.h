@@ -79,6 +79,12 @@ struct ValueTargetConfig {
   int horizon_decay_steps = 500;
   int max_value_age = 1000;
   float draw_material = 0.f;
+  // below 1, with horizon 0: the TD(lambda) return over the search values of
+  // the rest of the game, whatever their age,
+  //   G(j) = (1 - lambda) * root_value(j) + lambda * G(j + 1), G(end) = result
+  // (seen from the player to move; states without a search value pass G on).
+  // Less noisy than the result alone in games of chance or hidden cards
+  float lambda = 1.f;
 };
 
 // samples positions from a replay buffer and builds unrolled targets, each
@@ -132,9 +138,15 @@ struct BatchBuilder {
         batch.value_mask[bk] = 1.f;
         float v = value_target(tr, j, step);
         float* vt = batch.values.data() + bk * 3;
-        vt[0] = s::max(-v, 0.f);
-        vt[2] = s::max(v, 0.f);
-        vt[1] = 1.f - vt[0] - vt[2];
+        if (mValue.horizon <= 0 and mValue.lambda < 1.f and tr.outcome != 0){
+          // a mean of wins and losses, not of draws
+          vt[0] = (1.f - v) / 2.f;
+          vt[2] = (1.f + v) / 2.f;
+        } else {
+          vt[0] = s::max(-v, 0.f);
+          vt[2] = s::max(v, 0.f);
+          vt[1] = 1.f - vt[0] - vt[2];
+        }
         bool flip = tr.to_play[j] != 0;
         for (int i = 0; i < T; ++i){
           int c = tr.final_tokens[i];
@@ -163,7 +175,15 @@ struct BatchBuilder {
   // value target of non-terminal state j for its side to move; the caller
   // holds tr.policy_mutex
   float value_target(const Trajectory& tr, int j, int64_t step) const {
-    if (mValue.horizon <= 0) return final_value(tr, j);
+    if (mValue.horizon <= 0){
+      if (mValue.lambda >= 1.f) return final_value(tr, j);
+      float g = final_value(tr, tr.length - 1);
+      for (int i = tr.length - 1; i >= j; --i){
+        if (i + 1 < tr.length and tr.to_play[i] != tr.to_play[i + 1]) g = -g;
+        if (tr.value_versions[i] != Trajectory::NO_VALUE) g = (1.f - mValue.lambda) * tr.root_values[i] + mValue.lambda * g;
+      }
+      return s::clamp(g, -1.f, 1.f);
+    }
     int64_t age = s::max<int64_t>(0, step - (int64_t)tr.model_version);
     int64_t shrink = age / s::max(1, mValue.horizon_decay_steps);
     int l = (int)s::max<int64_t>(s::max(1, mValue.min_horizon), mValue.horizon - shrink);

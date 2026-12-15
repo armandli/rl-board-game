@@ -268,3 +268,31 @@ TEST(BatchBuilder, DrawMaterialIsZeroWithoutMaterial){
   t->outcome = 0;
   EXPECT_EQ(shaped.value_target(*t, 0, 0), 0.f);
 }
+
+TEST(BatchBuilder, LambdaReturnsMixSearchValuesWithTheResult){
+  r::OthelloEncoder enc;
+  r::Trajectory t;
+  t.length = 4;
+  t.num_tokens = enc.num_tokens();
+  t.to_play = {0, 0, 1, 0, 1};
+  t.rewards = {0, 0, 0, 1};
+  t.outcome = 1;
+  t.root_values = {0.2f, 0.9f, -0.4f, 0.6f};
+  // state 1 was played without a search
+  t.value_versions = {1, r::Trajectory::NO_VALUE, 1, 1};
+  r::ValueTargetConfig vc;
+  vc.lambda = 0.75f;
+  r::BatchBuilder<Game> b(&enc, 1, 0, false, vc);
+  float g3 = 0.25f * 0.6f + 0.75f * 1.f;
+  float g2 = 0.25f * -0.4f + 0.75f * -g3;
+  float g1 = -g2;
+  float g0 = 0.25f * 0.2f + 0.75f * g1;
+  EXPECT_FLOAT_EQ(b.value_target(t, 3, 100000), g3);
+  EXPECT_FLOAT_EQ(b.value_target(t, 2, 100000), g2);
+  EXPECT_FLOAT_EQ(b.value_target(t, 1, 100000), g1);
+  EXPECT_FLOAT_EQ(b.value_target(t, 0, 100000), g0);
+  vc.lambda = 1.f;
+  r::BatchBuilder<Game> plain(&enc, 1, 0, false, vc);
+  EXPECT_EQ(plain.value_target(t, 0, 0), 1.f);
+  EXPECT_EQ(plain.value_target(t, 2, 0), -1.f);
+}

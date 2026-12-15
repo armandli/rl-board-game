@@ -106,6 +106,7 @@ inline CLI::Option_group* add_training_options(CLI::App& app, lt::TrainingConfig
   search->add_option("--dirichlet-fraction", cfg.search.dirichlet_fraction, "PUCT root noise weight")->capture_default_str();
   search->add_flag("--transpositions,!--no-transpositions", cfg.search.transpositions, "Graph search: share transposed positions")->default_str(bool_str(cfg.search.transpositions));
   search->add_flag("--observe,!--no-observe", cfg.search.observe, "Evaluate every node from its real state with the representation network instead of the dynamics network")->default_str(bool_str(cfg.search.observe));
+  search->add_flag("--improved-value,!--no-improved-value", cfg.search.improved_value, "Gumbel: record the root value under the improved policy instead of the mean over all simulations")->default_str(bool_str(cfg.search.improved_value));
   search->add_option("--solve-plies", cfg.search.solve_plies, "Games with an exact solver (Card Janggi): solve every new search node this many plies deep; proven wins and losses need no network call. 0 for none")->capture_default_str();
   search->add_option("--root-solves", cfg.search.root_solves, "With --solve-plies and hidden information: solve every root action over this many redrawings and blend the shares won and lost into its value. 0 for none")->capture_default_str();
   search->add_option("--root-solve-plies", cfg.search.root_solve_plies, "Depth of --root-solves, 0 for --solve-plies")->capture_default_str();
@@ -123,6 +124,7 @@ inline CLI::Option_group* add_training_options(CLI::App& app, lt::TrainingConfig
   learn->add_option("--sample-reuse", cfg.sample_reuse, "Training samples per self-play position")->capture_default_str();
   learn->add_option("--selfplay-lead", cfg.selfplay_lead, "Positions self-play may run ahead of the learner")->capture_default_str();
   learn->add_option("--value-horizon", cfg.value.horizon, "Moves before a value target bootstraps from a search value, 0 for the final result only")->capture_default_str();
+  learn->add_option("--value-lambda", cfg.value.lambda, "Below 1, with --value-horizon 0: value targets are TD(lambda) returns over the search values of the rest of the game")->capture_default_str();
   learn->add_option("--value-min-horizon", cfg.value.min_horizon, "Shortest bootstrap horizon, for the oldest games")->capture_default_str();
   learn->add_option("--value-horizon-decay", cfg.value.horizon_decay_steps, "Learner steps of game age per move the horizon shrinks")->capture_default_str();
   learn->add_option("--value-max-age", cfg.value.max_value_age, "Oldest search value, in learner steps, a target may bootstrap from")->capture_default_str();
