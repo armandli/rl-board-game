@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include <algorithm>
+#include <functional>
 #include <limits>
 #include <random>
 #include <unordered_map>
@@ -61,6 +62,13 @@ struct MCGSConfig {
   // solved this many plies deep in the searched state, and a proven win or
   // loss ends the line like a finished game, with no network call. 0: off
   int   solve_plies = 0;
+  // with solve_plies and hidden information: every root action is also
+  // solved over this many redrawings of the hidden cards. With w and l the
+  // shares where it wins and loses by force, its value becomes
+  // w - l + (1 - w - l) * (value of the search), so one redrawing cannot pass
+  // off a line that needs luck as a forced win. 0: off
+  int   root_solves = 0;
+  int   root_solve_plies = 0;  // 0: solve_plies
 };
 
 // the solver type of games that have one
@@ -140,6 +148,7 @@ struct MCGS : Search<Game> {
     mFinished = false;
     mForcedAction = -1;
     new_node(root);
+    if (mConfig.root_solves > 0) mRealRoot = root;
     // a game with hidden information: search a state the player to move
     // cannot tell from the real one, not the real one (one determinization)
     if constexpr (requires(Game& g, s::mt19937_64& rng){ g.determinize(0, rng); })
@@ -157,6 +166,9 @@ struct MCGS : Search<Game> {
   // see MCGSConfig::omniscient: a caller that determinizes the root itself
   // (with a better belief than uniform) turns the search's own redrawing off
   void set_omniscient(bool omniscient){ mConfig.omniscient = omniscient; }
+  // the redrawings of the real root that MCGSConfig::root_solves solves; by
+  // default Game::determinize
+  void set_root_sampler(s::function<Game(const Game&)> sampler){ mRootSampler = s::move(sampler); }
 
 
   bool step(InferenceRequests& requests) override {
@@ -298,6 +310,7 @@ protected:
     mGumbel.assign(n, 0.f);
     mRootPrior.resize(n);
     for (int i = 0; i < n; ++i) mRootPrior[i] = mEdges[root.edge_begin + i].prior;
+    solve_root();
     if (mConfig.root == MCGSConfig::Root::Gumbel){
       if (mNoise){
         s::uniform_real_distribution<float> u(1e-10f, 1.f);
@@ -313,6 +326,43 @@ protected:
       for (int i = 0; i < n; ++i)
         mRootPrior[i] = (1.f - mConfig.dirichlet_fraction) * mRootPrior[i] +
                         mConfig.dirichlet_fraction * noise[i] / s::max(sum, 1e-20f);
+    }
+  }
+
+  // shares of redrawings of the hidden information in which each root action
+  // wins and loses by force (MCGSConfig::root_solves)
+  void solve_root(){
+    mRootWin.clear();
+    mRootLoss.clear();
+    if constexpr (requires(Game& g, typename Game::Solver& sv, s::mt19937_64& rng){ g.solve(sv, 1); g.determinize(0, rng); }){
+      if (mConfig.root_solves <= 0 or mConfig.solve_plies <= 0) return;
+      const int plies = mConfig.root_solve_plies > 0 ? mConfig.root_solve_plies : mConfig.solve_plies;
+      const int n = mNodes[0].edge_count, me = mNodes[0].state.to_play();
+      mRootWin.assign(n, 0.f);
+      mRootLoss.assign(n, 0.f);
+      s::vector<s::pair<uint64_t, int>> draws;  // distinct redrawings and their counts
+      s::vector<Game> states;
+      for (int k = 0; k < mConfig.root_solves; ++k){
+        Game g = mRealRoot;
+        if (mRootSampler) g = mRootSampler(mRealRoot);
+        else              g.determinize(me, mRng);
+        uint64_t h = g.hash();
+        auto it = s::find_if(draws.begin(), draws.end(), [h](const auto& d){ return d.first == h; });
+        if (it != draws.end()) it->second += 1;
+        else {
+          draws.emplace_back(h, 1);
+          states.push_back(g);
+        }
+      }
+      for (size_t k = 0; k < states.size(); ++k)
+        for (int i = 0; i < n; ++i){
+          Game g = states[k];
+          g.apply(mEdges[mNodes[0].edge_begin + i].action);
+          int v = g.is_terminal() ? g.outcome(me) : g.solve(mSolver, plies) * (g.to_play() == me ? 1 : -1);
+          float w = (float)draws[k].second / mConfig.root_solves;
+          if (v > 0) mRootWin[i] += w;
+          if (v < 0) mRootLoss[i] += w;
+        }
     }
   }
 
@@ -387,9 +437,14 @@ protected:
 
   float edge_q(const Node& parent, const Edge& e) const {
     const Node& child = mNodes[e.child];
-    if (child.terminal) return e.reward;
     float sign = child.state.to_play() == parent.state.to_play() ? 1.f : -1.f;
-    return e.reward + sign * child.q;
+    float q = child.terminal ? e.reward : e.reward + sign * child.q;
+    if (mRootWin.empty() or &parent != mNodes.data()) return q;
+    // a child proven in the searched redrawing says nothing about the others
+    int i = (int)(&e - (mEdges.data() + parent.edge_begin));
+    float w = mRootWin[i], l = mRootLoss[i];
+    if (child.terminal) q = parent.value;
+    return w - l + s::max(0.f, 1.f - w - l) * q;
   }
 
   void update_node(int n){
@@ -649,6 +704,9 @@ protected:
   s::vector<float>             mScratch;
   s::vector<float>             mPriors;
   typename GameSolver<Game>::type mSolver;
+  Game                         mRealRoot;
+  s::function<Game(const Game&)> mRootSampler;
+  s::vector<float>             mRootWin, mRootLoss;
 };
 
 }  // namespace rlbg

@@ -338,7 +338,11 @@ TEST(MCGS, SolvePliesPlaysForcedWins){
         ++found;
         CJ h = g;
         for (int k = 0; k < 2; ++k){
+          // every other win also through root_solves, with the real cards as
+          // every redrawing
+          c.root_solves = i % 2 ? 4 : 0;
           r::MCGS<CJ> search(&enc, model.latent_size(), c, 5 + i);
+          search.set_root_sampler([](const CJ& real){ return real; });
           search.start(h, 64, false);
           run(search, model);
           h.apply(search.result(0.f).action);
@@ -353,6 +357,51 @@ TEST(MCGS, SolvePliesPlaysForcedWins){
     }
   }
   EXPECT_GE(found, 20);
+}
+
+// root_solves takes a root action's forced results over the redrawings, not
+// over the one searched: an action that wins in half of them is worth about
+// half a win
+TEST(MCGS, RootSolvesAverageOverRedrawings){
+  using CJ = r::CardJanggiMuZero;
+  struct Probe : r::MCGS<CJ> {
+    using r::MCGS<CJ>::MCGS;
+    float q(int i) const { return this->edge_q(this->mNodes[0], this->mEdges[this->mNodes[0].edge_begin + i]); }
+    float win(int i) const { return this->mRootWin[i]; }
+    float loss(int i) const { return this->mRootLoss[i]; }
+    int edges() const { return this->mNodes[0].edge_count; }
+    bool visited(int i) const { return this->mEdges[this->mNodes[0].edge_begin + i].visits > 0; }
+  };
+  r::CardJanggiEncoder<> enc;
+  CardJanggiStub model(enc.observation_size());
+  r::MCGSConfig c = config(r::MCGSConfig::Root::Gumbel);
+  c.observe = true;
+  c.solve_plies = 4;
+  c.root_solves = 32;
+  std::mt19937_64 rng(3);
+  r::ActionList<CJ::NUM_ACTIONS> legal;
+  int mixed = 0;
+  for (int i = 0; i < 200; ++i){
+    CJ g;
+    while (not g.is_terminal()){
+      g.legal_actions(legal);
+      if (g.step() == r::CardJanggiStep::Move and legal.size > 1){
+        Probe search(&enc, model.latent_size(), c, 5 + i);
+        search.start(g, 32, false);
+        run(search, model);
+        for (int e = 0; e < search.edges(); ++e){
+          float w = search.win(e), l = search.loss(e);
+          ASSERT_LE(w + l, 1.0001f);
+          if (not search.visited(e)) continue;
+          EXPECT_GE(search.q(e), w - l - (1 - w - l) - 1e-4f);
+          EXPECT_LE(search.q(e), w - l + (1 - w - l) + 1e-4f);
+          mixed += w > 0.1f and w < 0.9f;
+        }
+      }
+      g.apply(legal[(int)(rng() % legal.size)]);
+    }
+  }
+  EXPECT_GT(mixed, 10);
 }
 
 // with secret_prior the opponent's order picks below the root keep their

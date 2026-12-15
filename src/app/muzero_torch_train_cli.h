@@ -107,6 +107,8 @@ inline CLI::Option_group* add_training_options(CLI::App& app, lt::TrainingConfig
   search->add_flag("--transpositions,!--no-transpositions", cfg.search.transpositions, "Graph search: share transposed positions")->default_str(bool_str(cfg.search.transpositions));
   search->add_flag("--observe,!--no-observe", cfg.search.observe, "Evaluate every node from its real state with the representation network instead of the dynamics network")->default_str(bool_str(cfg.search.observe));
   search->add_option("--solve-plies", cfg.search.solve_plies, "Games with an exact solver (Card Janggi): solve every new search node this many plies deep; proven wins and losses need no network call. 0 for none")->capture_default_str();
+  search->add_option("--root-solves", cfg.search.root_solves, "With --solve-plies and hidden information: solve every root action over this many redrawings and blend the shares won and lost into its value. 0 for none")->capture_default_str();
+  search->add_option("--root-solve-plies", cfg.search.root_solve_plies, "Depth of --root-solves, 0 for --solve-plies")->capture_default_str();
   search->add_flag("--secret-prior,!--no-secret-prior", cfg.search.secret_prior, "Games with hidden information: other players' secret choices below the root follow the network prior (chance nodes)")->default_str(bool_str(cfg.search.secret_prior));
   search->add_option("--secret-temperature", cfg.search.secret_temperature, "Games with hidden information: above 0, at a secret choice (a card order) the action is drawn from the improved policy at this temperature instead of taken as the best")->capture_default_str();
 

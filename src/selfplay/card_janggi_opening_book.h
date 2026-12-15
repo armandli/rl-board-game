@@ -533,6 +533,7 @@ struct CardJanggiBookSearch : Search<Game> {
     if (not belief) return;
     if (auto* mcgs = dynamic_cast<MCGS<Game>*>(mInner.get())){
       mcgs->set_omniscient(true);
+      mcgs->set_root_sampler([this](const Game& g){ return belief_state(g); });
       mBelief = true;
     }
     // several determinizations: each search of the ensemble gets its own
@@ -541,7 +542,10 @@ struct CardJanggiBookSearch : Search<Game> {
       bool all = true;
       for (const auto& part : ens->searches()) all = all and dynamic_cast<MCGS<Game>*>(part.get());
       if (not all) return;
-      for (const auto& part : ens->searches()) static_cast<MCGS<Game>*>(part.get())->set_omniscient(true);
+      for (const auto& part : ens->searches()){
+        static_cast<MCGS<Game>*>(part.get())->set_omniscient(true);
+        static_cast<MCGS<Game>*>(part.get())->set_root_sampler([this](const Game& g){ return belief_state(g); });
+      }
       ens->mRootMap = [this](const Game& g){ return g.is_terminal() ? g : belief_state(g); };
       mBelief = true;
       mEnsembleBelief = true;
