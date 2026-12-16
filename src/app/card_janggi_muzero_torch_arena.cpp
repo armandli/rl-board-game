@@ -54,7 +54,7 @@ struct Network {
 Network load_network(const s::string& file, const Enc& enc, const r::MCGSConfig& search, int games,
                      int simulations, t::Device device, int determinizations = 1,
                      const s::vector<s::string>& ensemble = {}, const s::string& book_file = "", bool belief = false, bool cheat_reorders = false,
-                     const s::string& belief_file = "", double belief_uniform = 0.){
+                     const s::string& belief_file = "", double belief_uniform = 0., uint64_t arena_seed = 1){
   int64_t pool = 2 * ((int64_t)games * (simulations + 1) + 4096);
   auto model = [&](const s::string& f){
     auto m = s::make_shared<lt::ModelInference>(lt::load_model_config(f), device, device.is_cuda() ? t::kHalf : t::kFloat, pool);
@@ -87,7 +87,10 @@ Network load_network(const s::string& file, const Enc& enc, const r::MCGSConfig&
     belief_book = s::make_shared<r::CardJanggiOpeningBook>();
     belief_book->load_strategies(belief_file);
   }
-  auto make_search = [make_inner, book, belief, cheat_reorders, belief_book, belief_uniform](uint64_t seed) -> s::unique_ptr<r::Search<Game>> {
+  auto make_search = [make_inner, book, belief, cheat_reorders, belief_book, belief_uniform, arena_seed](uint64_t seed) -> s::unique_ptr<r::Search<Game>> {
+    // the agent numbers its searches 1, 2, ...: without random opening moves
+    // only this makes matches of different --seed differ (seed 1 adds nothing)
+    seed += (arena_seed - 1) * 0x9e3779b97f4a7c15ULL;
     if (not book) return make_inner(seed);
     auto bs = s::make_unique<r::CardJanggiBookSearch<Game>>(make_inner(seed), book, seed ^ 0x5bd1e995ULL, belief);
     bs->mCheatReorders = cheat_reorders;
@@ -210,7 +213,7 @@ int main(int argc, char** argv){
   app.add_option("--opponent-simulations", opponent_simulations, "Search budget of model: opponents, 0 for --simulations")
     ->capture_default_str();
   app.add_option("--opening-moves", opening_moves, "Random moves before each game pair")->capture_default_str();
-  app.add_option("--seed", seed)->capture_default_str();
+  app.add_option("--seed", seed, "Seeds the random opening moves and every search")->capture_default_str();
   app.add_option("--csv", csv, "Append results to this CSV file");
   app.add_option("--device", device_name, "auto, cuda or cpu")->capture_default_str();
   app.add_flag("--observe", observe, "Networks evaluate every search node from its real state (MCGSConfig::observe)");
@@ -286,7 +289,7 @@ int main(int argc, char** argv){
     msearch.solve_plies = solve_plies;
     msearch.root_solves = root_solves;
     msearch.root_solve_plies = root_solve_plies;
-    Network net = load_network(file, enc, msearch, games, simulations, device, determinizations, ensemble, book_file, book_belief, cheat_reorders, "", belief_uniform);
+    Network net = load_network(file, enc, msearch, games, simulations, device, determinizations, ensemble, book_file, book_belief, cheat_reorders, "", belief_uniform, seed);
     for (const s::string& spec : opponents){
       Network other;
       s::unique_ptr<r::Agent<Game>> baseline;
@@ -300,7 +303,7 @@ int main(int argc, char** argv){
         osearch.solve_plies = opponent_solve_plies;
         osearch.root_solves = opponent_root_solves;
         osearch.root_solve_plies = opponent_root_solve_plies;
-        other = load_network(spec.substr(6), enc, osearch, games, sims, device, opponent_determinizations, {}, opponent_book_file, opponent_book_belief, false, opponent_belief_book);
+        other = load_network(spec.substr(6), enc, osearch, games, sims, device, opponent_determinizations, {}, opponent_book_file, opponent_book_belief, false, opponent_belief_book, 0., seed);
         if (spec.substr(6) == file)
           other.agent->set_name(other.agent->name() + s::format("@{}{}{}{}x{}", sims, opponent_observe ? "obs" : "", opponent_secret_prior ? "sp" : "",
                                                                 opponent_secret_temperature > 0.f ? s::format("st{}", opponent_secret_temperature) : "",
