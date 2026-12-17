@@ -55,7 +55,9 @@ Network load_network(const s::string& file, const Enc& enc, const r::MCGSConfig&
                      int simulations, t::Device device, int determinizations = 1,
                      const s::vector<s::string>& ensemble = {}, const s::string& book_file = "", bool belief = false, bool cheat_reorders = false,
                      const s::string& belief_file = "", double belief_uniform = 0., uint64_t arena_seed = 1){
-  int64_t pool = 2 * ((int64_t)games * (simulations + 1) + 4096);
+  // an observing search never reads a latent back, so the pool only has to
+  // hold the batch being written
+  int64_t pool = search.observe ? 2 * 4096 : 2 * ((int64_t)games * (simulations + 1) + 4096);
   auto model = [&](const s::string& f){
     auto m = s::make_shared<lt::ModelInference>(lt::load_model_config(f), device, device.is_cuda() ? t::kHalf : t::kFloat, pool);
     m->load_weights(f);
@@ -200,6 +202,8 @@ int main(int argc, char** argv){
   s::string opponent_belief_book;
   double belief_uniform = 0.;
   int solve_plies = 0, opponent_solve_plies = 0;
+  float value_scale = 0.1f, opponent_value_scale = 0.1f;
+  bool rescale_values = true, opponent_rescale_values = true;
   int root_draws = 1, opponent_root_draws = 1;
   int root_solves = 0, opponent_root_solves = 0, root_solve_plies = 0, opponent_root_solve_plies = 0;
 
@@ -249,6 +253,10 @@ int main(int argc, char** argv){
   app.add_option("--root-solve-plies", root_solve_plies, "Depth of --root-solves, 0 for --solve-plies")->capture_default_str();
   app.add_option("--opponent-root-solves", opponent_root_solves, "The same for model: opponents")->capture_default_str();
   app.add_option("--opponent-root-solve-plies", opponent_root_solve_plies, "The same for model: opponents")->capture_default_str();
+  app.add_option("--value-scale", value_scale, "Networks' Gumbel c_scale (MCGSConfig::value_scale)")->capture_default_str();
+  app.add_option("--opponent-value-scale", opponent_value_scale, "The same for model: opponents")->capture_default_str();
+  app.add_flag("--rescale-values,!--no-rescale-values", rescale_values, "Networks' searches min-max normalize the action values of each node (MCGSConfig::rescale_values)");
+  app.add_flag("--opponent-rescale-values,!--no-opponent-rescale-values", opponent_rescale_values, "The same for model: opponents");
   app.add_option("--root-draws", root_draws, "Redrawings of the hidden cards each search spreads its root actions' simulations over (MCGSConfig::root_draws)")->check(CLI::PositiveNumber)->capture_default_str();
   app.add_option("--opponent-root-draws", opponent_root_draws, "The same for model: opponents")->check(CLI::PositiveNumber)->capture_default_str();
   app.add_option("--opponent-opening-book", opponent_book_file, "The same for model: opponents");
@@ -293,6 +301,8 @@ int main(int argc, char** argv){
     msearch.root_solves = root_solves;
     msearch.root_solve_plies = root_solve_plies;
     msearch.root_draws = root_draws;
+    msearch.value_scale = value_scale;
+    msearch.rescale_values = rescale_values;
     Network net = load_network(file, enc, msearch, games, simulations, device, determinizations, ensemble, book_file, book_belief, cheat_reorders, "", belief_uniform, seed);
     for (const s::string& spec : opponents){
       Network other;
@@ -308,6 +318,8 @@ int main(int argc, char** argv){
         osearch.root_solves = opponent_root_solves;
         osearch.root_solve_plies = opponent_root_solve_plies;
         osearch.root_draws = opponent_root_draws;
+        osearch.value_scale = opponent_value_scale;
+        osearch.rescale_values = opponent_rescale_values;
         other = load_network(spec.substr(6), enc, osearch, games, sims, device, opponent_determinizations, {}, opponent_book_file, opponent_book_belief, false, opponent_belief_book, 0., seed);
         if (spec.substr(6) == file)
           other.agent->set_name(other.agent->name() + s::format("@{}{}{}{}x{}", sims, opponent_observe ? "obs" : "", opponent_secret_prior ? "sp" : "",
