@@ -35,6 +35,13 @@ struct TransformerMuZeroConfig {
   int64_t dyn_layers = 4;
   int64_t pred_layers = 2;
   int64_t proj_dims = 256;
+  // attention bias of the representation and prediction blocks, added to the
+  // attention logits and zero at initialization:
+  //   0 none
+  //   1 learned per head and token pair, the same for every position
+  //   2 1 plus Card Janggi's card jumps: per head and card, a strength read
+  //     from the card's token on the cell pairs that card connects
+  int64_t attention_bias = 0;
 
   s::vector<int64_t> to_vector() const;
   static TransformerMuZeroConfig from_vector(const s::vector<int64_t>& v);
@@ -55,7 +62,8 @@ TORCH_MODULE(RMSNorm);
 // or memory efficient attention in half precision)
 struct AttentionImpl : t::nn::Module {
   AttentionImpl(int64_t dims, int64_t heads);
-  t::Tensor forward(const t::Tensor& x);
+  // bias: (heads, T, T) or (B, heads, T, T) added to the logits, may be undefined
+  t::Tensor forward(const t::Tensor& x, const t::Tensor& bias = {});
 
   int64_t       heads;
   t::nn::Linear qkv{nullptr}, out{nullptr};
@@ -73,12 +81,17 @@ TORCH_MODULE(SwiGLU);
 
 // pre-norm transformer block
 struct BlockImpl : t::nn::Module {
-  BlockImpl(int64_t dims, int64_t heads);
-  t::Tensor forward(t::Tensor x);
+  // bias_tokens: tokens the attention bias is made for, 0 for no bias;
+  // relations: whether the block gates the relations given to forward
+  BlockImpl(int64_t dims, int64_t heads, int64_t bias_tokens = 0, bool relations = false);
+  // relations (R, T * T): the last R tokens of x each gate one of them
+  t::Tensor forward(t::Tensor x, const t::Tensor& relations = {});
 
   RMSNorm   norm1{nullptr}, norm2{nullptr};
   Attention attn{nullptr};
   SwiGLU    mlp{nullptr};
+  t::Tensor attn_bias;                  // (heads, T, T)
+  t::nn::Linear relation_gate{nullptr}; // D -> heads
 };
 TORCH_MODULE(Block);
 
@@ -134,6 +147,8 @@ struct TransformerMuZeroImpl : t::nn::Module {
   t::nn::ModuleList repr_blocks{nullptr};
   t::nn::LayerNorm  repr_norm{nullptr};
 
+  t::Tensor         relations; // (R, T * T) attention_bias 2, made from the rules
+
   t::nn::Embedding  action_embedding{nullptr};
   t::Tensor         action_marker;
   t::nn::ModuleList dyn_blocks{nullptr};
@@ -151,8 +166,8 @@ struct TransformerMuZeroImpl : t::nn::Module {
   t::nn::Sequential projector{nullptr}, predictor{nullptr};
 
 protected:
-  t::nn::ModuleList make_blocks(int64_t layers);
-  static t::Tensor run_blocks(t::nn::ModuleList& blocks, t::Tensor x);
+  t::nn::ModuleList make_blocks(int64_t layers, bool bias);
+  static t::Tensor run_blocks(t::nn::ModuleList& blocks, t::Tensor x, const t::Tensor& relations = {});
 };
 TORCH_MODULE(TransformerMuZero);
 

@@ -53,7 +53,7 @@ double max_output_difference(lt::TransformerMuZero& a, lt::TransformerMuZero& b)
 
 int main(int argc, char** argv){
   s::string input, output;
-  int64_t repr_layers = 0, dyn_layers = 0, pred_layers = 0;
+  int64_t repr_layers = 0, dyn_layers = 0, pred_layers = 0, attention_bias = -1;
 
   CLI::App app{"Deepen a LibTorch MuZero model with identity initialized blocks"};
   app.add_option("input", input, "Model file to grow")->required()->check(CLI::ExistingFile);
@@ -61,6 +61,7 @@ int main(int argc, char** argv){
   app.add_option("--repr-layers", repr_layers, "Representation blocks, 0 to keep")->capture_default_str();
   app.add_option("--dyn-layers", dyn_layers, "Dynamics blocks, 0 to keep")->capture_default_str();
   app.add_option("--pred-layers", pred_layers, "Prediction blocks, 0 to keep")->capture_default_str();
+  app.add_option("--attention-bias", attention_bias, "Attention bias to add (0 to 2, starts at zero), -1 to keep")->capture_default_str();
   CLI11_PARSE(app, argc, argv);
 
   lt::TransformerMuZero src = lt::load_model(input);
@@ -73,6 +74,10 @@ int main(int argc, char** argv){
   grow(cfg.repr_layers, repr_layers, "repr");
   grow(cfg.dyn_layers, dyn_layers, "dyn");
   grow(cfg.pred_layers, pred_layers, "pred");
+  if (attention_bias >= 0){
+    if (attention_bias < cfg.attention_bias) throw s::invalid_argument("--attention-bias cannot remove a bias");
+    cfg.attention_bias = attention_bias;
+  }
 
   lt::TransformerMuZero dst(cfg);
   {

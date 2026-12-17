@@ -72,6 +72,7 @@ inline CLI::Option_group* add_training_options(CLI::App& app, lt::TrainingConfig
   net->add_option("--dyn-layers", cfg.model.dyn_layers, "Dynamics network blocks")->capture_default_str();
   net->add_option("--pred-layers", cfg.model.pred_layers, "Prediction network blocks")->capture_default_str();
   net->add_option("--proj-dims", cfg.model.proj_dims, "Consistency projection size")->capture_default_str();
+  net->add_option("--attention-bias", cfg.model.attention_bias, "Attention bias: 0 none, 1 learned per token pair, 2 also the Card Janggi card jumps gated by the card tokens")->check(CLI::Range(0, 2))->capture_default_str();
 
   auto* sp = app.add_option_group("Self-play");
   sp->add_option("--actors", cfg.num_actors, "Self-play + reanalyze threads, 0 for cores - 3")->capture_default_str();

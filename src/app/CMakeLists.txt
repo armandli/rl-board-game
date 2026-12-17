@@ -189,6 +189,15 @@ if(TARGET rlbg_libtorch)
   target_link_libraries(muzero_torch_grow rlbg_libtorch CLI11::CLI11)
 endif()
 
+# compare network structures by supervised training on recorded Card Janggi games
+if(TARGET rlbg_libtorch)
+  add_executable(card_janggi_net_lab card_janggi_net_lab.cpp)
+
+  set_property(TARGET card_janggi_net_lab PROPERTY CXX_STANDARD 26)
+
+  target_link_libraries(card_janggi_net_lab rlbg_libtorch CLI11::CLI11)
+endif()
+
 # average the weights of LibTorch MuZero snapshots of one run
 if(TARGET rlbg_libtorch)
   add_executable(muzero_torch_average muzero_torch_average.cpp)

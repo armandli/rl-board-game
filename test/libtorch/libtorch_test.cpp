@@ -120,6 +120,44 @@ TEST(TransformerMuZero, SaveLoadRoundTrip){
   EXPECT_TRUE(t::allclose(m->predict(m->represent(obs)).policy_logits, loaded->predict(loaded->represent(obs)).policy_logits));
 }
 
+// a bias starts at zero (same outputs as the model without one), then the
+// card gates act per position, and the model file keeps the structure
+TEST(TransformerMuZero, AttentionBias){
+  lt::TransformerMuZeroConfig c;
+  c.num_tokens = 35;
+  c.num_features = 29;
+  c.num_actions = 36;
+  c.num_token_classes = 6;
+  c.dims = 32;
+  c.num_heads = 4;
+  c.repr_layers = 2;
+  c.dyn_layers = 1;
+  c.pred_layers = 1;
+  c.proj_dims = 16;
+  t::NoGradGuard no_grad;
+  lt::TransformerMuZero plain(c);
+  t::Tensor x = t::cat({t::one_hot(t::randint(6, {3, 35}, t::kLong), 6), t::randint(2, {3, 35, 23}, t::kLong)}, -1).to(t::kUInt8);
+  t::Tensor y0 = plain->predict(plain->represent(x)).policy_logits;
+  for (int64_t bias : {1, 2}){
+    c.attention_bias = bias;
+    lt::TransformerMuZero m(c);
+    auto mp = m->named_parameters(true);
+    for (const auto& item : plain->named_parameters(true)) mp[item.key()].copy_(item.value());
+    EXPECT_LT((m->predict(m->represent(x)).policy_logits - y0).abs().max().item<float>(), 1e-4f);
+    for (const auto& item : m->named_parameters(true))
+      if (item.key().find("attn_bias") != std::string::npos or item.key().find("relation_gate") != std::string::npos)
+        item.value().normal_();
+    t::Tensor y = m->predict(m->represent(x)).policy_logits;
+    EXPECT_GT((y - y0).abs().max().item<float>(), 1e-3f);
+    std::string file = (std::filesystem::temp_directory_path() / "rlbg_attention_bias.pt").string();
+    lt::save_model(m, file);
+    lt::TransformerMuZero back = lt::load_model(file);
+    EXPECT_EQ(back->config, c);
+    EXPECT_TRUE(t::equal(back->predict(back->represent(x)).policy_logits, y));
+    std::filesystem::remove(file);
+  }
+}
+
 TEST(TransformerMuZero, CopyWeightsChecksConfiguration){
   r::OthelloEncoder enc;
   lt::TransformerMuZeroConfig c = tiny_config(enc);
