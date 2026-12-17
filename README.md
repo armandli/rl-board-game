@@ -303,6 +303,17 @@ and is not exploitable by any opponent tested. At the default
 belief, and book + belief then scores below plain search (0.462 against plain
 96k).
 
+A search that builds its tree on one guess of the hidden cards stops scaling:
+with `best_r28_step420000` and the solver (`--solve-plies 6 --root-solves 32
+--root-solve-plies 8`), 256 simulations score 496-504 against 64.
+`--root-draws K` spreads each root action's simulations over K redrawings of
+the hidden cards, through a chance node below the action, and the same 256
+simulations then win 580-420 (+56 Elo, K = 64). At 64 simulations it changes
+nothing (1006-994), and 1024 simulations are level with 256 (302-298), so
+play with `--simulations 256 --root-draws 64`. In self-play it did not make
+the network stronger: the network sees only what its player sees, so it
+already learns the average over single guesses.
+
 The other hidden cards are worth little. A search that sees the real cards
 once the opening order is spent gains only +22 Elo over book + belief.
 
