@@ -404,6 +404,71 @@ TEST(MCGS, RootSolvesAverageOverRedrawings){
   EXPECT_GT(mixed, 10);
 }
 
+// root_draws: below every visited root action the simulations are spread over
+// the distinct redrawings in proportion to their shares, the root value of an
+// action is the mean over them, and the budget stays that of one search
+TEST(MCGS, RootDrawsAverageOverRedrawings){
+  using CJ = r::CardJanggiMuZero;
+  struct Probe : r::MCGS<CJ> {
+    using r::MCGS<CJ>::MCGS;
+    void check(int simulations, int& chance_nodes) const {
+      const Node& root = this->mNodes[0];
+      int total = 0;
+      for (int i = 0; i < root.edge_count; ++i){
+        const Edge& e = this->mEdges[root.edge_begin + i];
+        total += e.visits;
+        if (e.visits == 0) continue;
+        const Node& c = this->mNodes[e.child];
+        if (not c.chance) continue;
+        ++chance_nodes;
+        ASSERT_EQ(c.edge_count, (int)this->mDraws.size());
+        int visits = 0;
+        float sum = 0.f, shares = 0.f;
+        for (int k = 0; k < c.edge_count; ++k){
+          const Edge& d = this->mEdges[c.edge_begin + k];
+          shares += d.prior;
+          visits += d.visits;
+          EXPECT_LE(std::abs(d.visits - d.prior * e.visits), 1.5f);
+          if (d.visits == 0) continue;
+          sum += d.visits * this->edge_q(c, d);
+          // each subtree holds its own redrawing of the cards
+          EXPECT_EQ(this->mNodes[d.child].state.game().order(1 - root.state.to_play()),
+                    this->mDraws[k].game().order(1 - root.state.to_play()));
+        }
+        EXPECT_NEAR(shares, 1.f, 1e-4f);
+        EXPECT_EQ(visits, e.visits);
+        float sign = c.state.to_play() == root.state.to_play() ? 1.f : -1.f;
+        EXPECT_NEAR(this->edge_q(root, e), sign * sum / visits, 1e-4f);
+      }
+      EXPECT_EQ(total, simulations);
+    }
+  };
+  r::CardJanggiEncoder<> enc;
+  CardJanggiStub model(enc.observation_size());
+  r::MCGSConfig c = config(r::MCGSConfig::Root::Gumbel);
+  c.observe = true;
+  c.root_draws = 8;
+  std::mt19937_64 rng(3);
+  r::ActionList<CJ::NUM_ACTIONS> legal;
+  int chance_nodes = 0;
+  for (int i = 0; i < 40; ++i){
+    CJ g;
+    c.solve_plies = i % 2 ? 4 : 0;
+    while (not g.is_terminal()){
+      g.legal_actions(legal);
+      if (g.step() != r::CardJanggiStep::Order and legal.size > 1){
+        Probe search(&enc, model.latent_size(), c, 5 + i);
+        search.start(g, 48, i % 4 < 2);
+        run(search, model);
+        search.check(48, chance_nodes);
+        EXPECT_TRUE(g.is_legal(search.result(0.f).action));
+      }
+      g.apply(legal[(int)(rng() % legal.size)]);
+    }
+  }
+  EXPECT_GT(chance_nodes, 100);
+}
+
 // with secret_prior the opponent's order picks below the root keep their
 // visits in proportion to the prior; without it they chase the values
 TEST(MCGS, SecretPriorMakesOpponentOrdersChanceNodes){

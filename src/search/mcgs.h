@@ -73,6 +73,14 @@ struct MCGSConfig {
   // off a line that needs luck as a forced win. 0: off
   int   root_solves = 0;
   int   root_solve_plies = 0;  // 0: solve_plies
+  // games with hidden information: above 1, one search draws this many
+  // redrawings of the hidden information instead of one, and its root
+  // actions' simulations are spread over them: below each root action is a
+  // chance node with one subtree per distinct redrawing, visited in
+  // proportion to how often it was drawn. Every root value is then a mean
+  // over guesses of the hidden cards at the cost of one search (with
+  // EnsembleSearch each guess needs its own search). Needs observe
+  int   root_draws = 1;
 };
 
 // the solver type of games that have one
@@ -152,11 +160,13 @@ struct MCGS : Search<Game> {
     mFinished = false;
     mForcedAction = -1;
     new_node(root);
-    if (mConfig.root_solves > 0) mRealRoot = root;
+    if (mConfig.root_solves > 0 or mConfig.root_draws > 1) mRealRoot = root;
     // a game with hidden information: search a state the player to move
     // cannot tell from the real one, not the real one (one determinization)
     if constexpr (requires(Game& g, s::mt19937_64& rng){ g.determinize(0, rng); })
       if (not mConfig.omniscient) mNodes[0].state.determinize(root.to_play(), mRng);
+
+    draw_roots();
 
     ActionList<Game::NUM_ACTIONS> legal;
     root.legal_actions(legal);
@@ -262,6 +272,8 @@ protected:
     int   visits = 0;
     bool  terminal = false;
     bool  expanded = false;
+    bool  chance = false;   // root_draws: its edges are mDraws, not actions
+    int16_t root_action = -1; // of a chance node
   };
 
   int new_node(const Game& g){
@@ -271,6 +283,58 @@ protected:
     if (n.terminal) n.visits = 1;
     mNodes.push_back(n);
     return (int)mNodes.size() - 1;
+  }
+
+  // the distinct redrawings of the root for root_draws, with their shares;
+  // left empty when there is only one
+  void draw_roots(){
+    mDraws.clear();
+    mDrawShare.clear();
+    if constexpr (requires(Game& g, s::mt19937_64& rng){ g.determinize(0, rng); }){
+      if (mConfig.root_draws <= 1 or not mConfig.observe) return;
+      const int me = mRealRoot.to_play();
+      s::vector<uint64_t> keys;
+      auto add = [&](const Game& g){
+        uint64_t h = g.hash();
+        size_t i = s::find(keys.begin(), keys.end(), h) - keys.begin();
+        if (i == keys.size()){
+          keys.push_back(h);
+          mDraws.push_back(g);
+          mDrawShare.push_back(0.f);
+        }
+        mDrawShare[i] += 1.f / mConfig.root_draws;
+      };
+      add(mNodes[0].state);
+      for (int k = 1; k < mConfig.root_draws; ++k){
+        Game g = mRealRoot;
+        if (mRootSampler) g = mRootSampler(mRealRoot);
+        else              g.determinize(me, mRng);
+        add(g);
+      }
+      if (mDraws.size() == 1){
+        mDraws.clear();
+        mDrawShare.clear();
+      }
+    }
+  }
+
+  // a chance node over mDraws below the root action that led to state g
+  int new_chance_node(const Game& g, int action){
+    int c = new_node(g);
+    Node& node = mNodes[c];
+    node.chance = true;
+    node.expanded = true;
+    node.root_action = (int16_t)action;
+    node.edge_begin = (int)mEdges.size();
+    node.edge_count = (int)mDraws.size();
+    for (size_t k = 0; k < mDraws.size(); ++k){
+      Edge e;
+      e.action = (int16_t)k;
+      e.prior = mDrawShare[k];
+      e.logit = 0.f;
+      mEdges.push_back(e);
+    }
+    return c;
   }
 
   // the proven result of a state for its player to move, 0 for none
@@ -379,9 +443,17 @@ protected:
       int e = n == 0 ? select_root() : select_interior(n);
       mPath.emplace_back(n, e);
       if (mEdges[e].child < 0){
-        Game g = mNodes[n].state;
-        int mover = g.to_play();
-        g.apply(mEdges[e].action);
+        const bool chance = mNodes[n].chance;
+        Game g = chance ? mDraws[mEdges[e].action] : mNodes[n].state;
+        // seen from the node's player, who at a chance node moves next
+        int mover = mNodes[n].state.to_play();
+        g.apply(chance ? mNodes[n].root_action : mEdges[e].action);
+        if (n == 0 and not mDraws.empty() and not g.is_terminal()){
+          int c = new_chance_node(g, mEdges[e].action);
+          mEdges[e].child = c;
+          n = c;
+          continue;
+        }
         bool terminal = g.is_terminal();
         mEdges[e].reward = terminal ? (float)g.outcome(mover) : 0.f;
         uint64_t h = 0;
@@ -448,13 +520,25 @@ protected:
     int i = (int)(&e - (mEdges.data() + parent.edge_begin));
     float w = mRootWin[i], l = mRootLoss[i];
     if (child.terminal) q = parent.value;
+    if (child.chance){
+      // the mean over the redrawings not proven; w and l hold the others
+      float sum = 0.f;
+      int visits = 0;
+      for (int k = 0; k < child.edge_count; ++k){
+        const Edge& c = mEdges[child.edge_begin + k];
+        if (c.visits == 0 or mNodes[c.child].terminal) continue;
+        sum += c.visits * edge_q(child, c);
+        visits += c.visits;
+      }
+      q = visits > 0 ? e.reward + sign * sum / visits : parent.value;
+    }
     return w - l + s::max(0.f, 1.f - w - l) * q;
   }
 
   void update_node(int n){
     Node& node = mNodes[n];
-    int visits = 1;
-    float sum = node.value;
+    int visits = node.chance ? 0 : 1;  // a chance node has no value of its own
+    float sum = node.chance ? 0.f : node.value;
     for (int i = 0; i < node.edge_count; ++i){
       const Edge& e = mEdges[node.edge_begin + i];
       if (e.visits == 0) continue;
@@ -584,7 +668,7 @@ protected:
   }
 
   int select_interior(int n){
-    if (secret_chance(n)) return select_by_prior(n);
+    if (mNodes[n].chance or secret_chance(n)) return select_by_prior(n);
     if (mConfig.root == MCGSConfig::Root::PUCT) return select_puct(n);
     const Node& node = mNodes[n];
     int sum_visits, max_visits;
@@ -716,6 +800,8 @@ protected:
   Game                         mRealRoot;
   s::function<Game(const Game&)> mRootSampler;
   s::vector<float>             mRootWin, mRootLoss;
+  s::vector<Game>              mDraws;
+  s::vector<float>             mDrawShare;
 };
 
 }  // namespace rlbg

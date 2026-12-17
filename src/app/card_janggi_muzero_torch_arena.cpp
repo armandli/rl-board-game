@@ -200,6 +200,7 @@ int main(int argc, char** argv){
   s::string opponent_belief_book;
   double belief_uniform = 0.;
   int solve_plies = 0, opponent_solve_plies = 0;
+  int root_draws = 1, opponent_root_draws = 1;
   int root_solves = 0, opponent_root_solves = 0, root_solve_plies = 0, opponent_root_solve_plies = 0;
 
   CLI::App app{"Card Janggi arena for LibTorch MuZero models"};
@@ -248,6 +249,8 @@ int main(int argc, char** argv){
   app.add_option("--root-solve-plies", root_solve_plies, "Depth of --root-solves, 0 for --solve-plies")->capture_default_str();
   app.add_option("--opponent-root-solves", opponent_root_solves, "The same for model: opponents")->capture_default_str();
   app.add_option("--opponent-root-solve-plies", opponent_root_solve_plies, "The same for model: opponents")->capture_default_str();
+  app.add_option("--root-draws", root_draws, "Redrawings of the hidden cards each search spreads its root actions' simulations over (MCGSConfig::root_draws)")->check(CLI::PositiveNumber)->capture_default_str();
+  app.add_option("--opponent-root-draws", opponent_root_draws, "The same for model: opponents")->check(CLI::PositiveNumber)->capture_default_str();
   app.add_option("--opponent-opening-book", opponent_book_file, "The same for model: opponents");
   app.add_option("--value-probe", probe, "Instead of games: score the models' values on this experience directory");
   app.add_option("--probe-positions", probe_positions, "Recent positions the value probe reads")->capture_default_str();
@@ -289,6 +292,7 @@ int main(int argc, char** argv){
     msearch.solve_plies = solve_plies;
     msearch.root_solves = root_solves;
     msearch.root_solve_plies = root_solve_plies;
+    msearch.root_draws = root_draws;
     Network net = load_network(file, enc, msearch, games, simulations, device, determinizations, ensemble, book_file, book_belief, cheat_reorders, "", belief_uniform, seed);
     for (const s::string& spec : opponents){
       Network other;
@@ -303,6 +307,7 @@ int main(int argc, char** argv){
         osearch.solve_plies = opponent_solve_plies;
         osearch.root_solves = opponent_root_solves;
         osearch.root_solve_plies = opponent_root_solve_plies;
+        osearch.root_draws = opponent_root_draws;
         other = load_network(spec.substr(6), enc, osearch, games, sims, device, opponent_determinizations, {}, opponent_book_file, opponent_book_belief, false, opponent_belief_book, 0., seed);
         if (spec.substr(6) == file)
           other.agent->set_name(other.agent->name() + s::format("@{}{}{}{}x{}", sims, opponent_observe ? "obs" : "", opponent_secret_prior ? "sp" : "",
