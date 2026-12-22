@@ -1,15 +1,16 @@
 #include <model/transformer_muzero.h>
 
+#include <optional>
 #include <stdexcept>
 
 namespace rlbg {
 
 namespace {
 
-s::shared_ptr<nn::ModuleList> make_blocks(int layers, int dims, int heads) {
+s::shared_ptr<nn::ModuleList> make_blocks(int layers, int dims, int heads, float eps) {
   auto blocks = s::make_shared<nn::ModuleList>();
   for (int i = 0; i < layers; ++i)
-    blocks->append(s::make_shared<nn::TransformerBlock>(dims, heads));
+    blocks->append(s::make_shared<nn::TransformerBlock>(dims, heads, s::nullopt, eps));
   return blocks;
 }
 
@@ -27,18 +28,18 @@ TransformerMuZero::TransformerMuZero(const TransformerMuZeroConfig& config)
 
   input_proj = register_module("input_proj", s::make_shared<nn::Linear>(config.num_features, d));
   register_parameter("pos_embedding", pos_embedding);
-  repr_blocks = register_module("repr_blocks", make_blocks(config.repr_layers, d, config.num_heads));
+  repr_blocks = register_module("repr_blocks", make_blocks(config.repr_layers, d, config.num_heads, config.norm_eps));
   repr_norm = register_module("repr_norm", s::make_shared<nn::LayerNorm>(d, 1e-5f, false));
 
   action_embedding = register_module("action_embedding", s::make_shared<nn::Embedding>(config.num_actions, d));
   register_parameter("action_marker", action_marker);
-  dyn_blocks = register_module("dyn_blocks", make_blocks(config.dyn_layers, d, config.num_heads));
+  dyn_blocks = register_module("dyn_blocks", make_blocks(config.dyn_layers, d, config.num_heads, config.norm_eps));
   dyn_norm = register_module("dyn_norm", s::make_shared<nn::LayerNorm>(d, 1e-5f, false));
-  reward_norm = register_module("reward_norm", s::make_shared<nn::RMSNorm>(d));
+  reward_norm = register_module("reward_norm", s::make_shared<nn::RMSNorm>(d, config.norm_eps));
   reward_head = register_module("reward_head", s::make_shared<nn::Linear>(d, NUM_OUTCOME_CLASSES));
 
-  pred_blocks = register_module("pred_blocks", make_blocks(config.pred_layers, d, config.num_heads));
-  pred_norm = register_module("pred_norm", s::make_shared<nn::RMSNorm>(d));
+  pred_blocks = register_module("pred_blocks", make_blocks(config.pred_layers, d, config.num_heads, config.norm_eps));
+  pred_norm = register_module("pred_norm", s::make_shared<nn::RMSNorm>(d, config.norm_eps));
   if (per_square_policy()) {
     policy_head = register_module("policy_head", s::make_shared<nn::Linear>(d, 1));
     pass_head = register_module("pass_head", s::make_shared<nn::Linear>(d, 1));
@@ -120,6 +121,36 @@ mx::array TransformerMuZero::predict_projection(const mx::array& projection) {
 
 mx::array TransformerMuZero::reconstruct(const mx::array& latent) {
   return recon_head->forward(latent);
+}
+
+TransformerMuZeroConfig load_model_config(const s::string& file) {
+  auto metadata = mx::load_safetensors(file).second;
+  auto get = [&](const char* key) -> const s::string& {
+    auto it = metadata.find(key);
+    if (it == metadata.end()) throw s::invalid_argument(file + " has no model configuration (" + key + ")");
+    return it->second;
+  };
+  TransformerMuZeroConfig c;
+  c.num_tokens = s::stoi(get("num_tokens"));
+  c.num_features = s::stoi(get("num_features"));
+  c.num_actions = s::stoi(get("num_actions"));
+  c.num_token_classes = s::stoi(get("num_token_classes"));
+  c.dims = s::stoi(get("dims"));
+  c.num_heads = s::stoi(get("num_heads"));
+  c.repr_layers = s::stoi(get("repr_layers"));
+  c.dyn_layers = s::stoi(get("dyn_layers"));
+  c.pred_layers = s::stoi(get("pred_layers"));
+  c.proj_dims = s::stoi(get("proj_dims"));
+  c.norm_eps = s::stof(get("norm_eps"));
+  return c;
+}
+
+s::shared_ptr<TransformerMuZero> load_model(const s::string& file) {
+  auto model = s::make_shared<TransformerMuZero>(load_model_config(file));
+  model->load_weights(file);
+  // see the constructor: evaluated so any thread can use them
+  nn::eval(model->parameters());
+  return model;
 }
 
 }  // namespace rlbg

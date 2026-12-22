@@ -125,14 +125,34 @@ if(TARGET rlbg_libtorch)
   target_link_libraries(card_janggi_muzero_torch_arena rlbg_libtorch CLI11::CLI11)
 endif()
 
-# play Card Janggi against a MuZero model in the terminal
+# play Card Janggi against a MuZero model in the terminal, on LibTorch and on MLX
 if(TARGET rlbg_libtorch)
-  add_executable(card_janggi_muzero_torch_play card_janggi_muzero_torch_play.cpp)
+  add_executable(card_janggi_muzero_torch_play card_janggi_muzero_play.cpp)
 
   set_property(TARGET card_janggi_muzero_torch_play PROPERTY CXX_STANDARD 26)
 
   target_link_libraries(card_janggi_muzero_torch_play rlbg_libtorch CLI11::CLI11
     ftxui::screen ftxui::dom ftxui::component)
+endif()
+
+if(TARGET selfplay)
+  add_executable(card_janggi_muzero_mlx_play card_janggi_muzero_play.cpp)
+
+  set_property(TARGET card_janggi_muzero_mlx_play PROPERTY CXX_STANDARD 26)
+
+  target_compile_definitions(card_janggi_muzero_mlx_play PRIVATE RLBG_PLAY_MLX)
+
+  target_link_libraries(card_janggi_muzero_mlx_play selfplay CLI11::CLI11
+    ftxui::screen ftxui::dom ftxui::component)
+endif()
+
+# convert a LibTorch MuZero model to an MLX .safetensors file
+if(TARGET rlbg_libtorch)
+  add_executable(muzero_torch_to_mlx muzero_torch_to_mlx.cpp)
+
+  set_property(TARGET muzero_torch_to_mlx PROPERTY CXX_STANDARD 26)
+
+  target_link_libraries(muzero_torch_to_mlx rlbg_libtorch CLI11::CLI11)
 endif()
 
 # MuZero self-play training for chess on LibTorch

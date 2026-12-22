@@ -25,10 +25,10 @@ int swiglu_hidden_dims(int dims) {
   return (hidden + 31) / 32 * 32;
 }
 
-TransformerBlock::TransformerBlock(int dims, int num_heads, s::optional<int> mlp_dims)
-  : attention_norm(register_module("attention_norm", s::make_shared<RMSNorm>(dims))),
+TransformerBlock::TransformerBlock(int dims, int num_heads, s::optional<int> mlp_dims, float eps)
+  : attention_norm(register_module("attention_norm", s::make_shared<RMSNorm>(dims, eps))),
     attention(register_module("attention", s::make_shared<MultiHeadAttention>(dims, num_heads))),
-    mlp_norm(register_module("mlp_norm", s::make_shared<RMSNorm>(dims))),
+    mlp_norm(register_module("mlp_norm", s::make_shared<RMSNorm>(dims, eps))),
     mlp(register_module("mlp", s::make_shared<SwiGLU>(dims, mlp_dims.value_or(swiglu_hidden_dims(dims)))))
 {}
 

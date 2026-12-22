@@ -38,9 +38,9 @@ struct SwiGLU : UnaryModule {
 int swiglu_hidden_dims(int dims);
 
 // pre-norm residual block: x + attn(rms(x)), then x + swiglu(rms(x));
-// unset mlp_dims means swiglu_hidden_dims(dims)
+// unset mlp_dims means swiglu_hidden_dims(dims); eps is of both norms
 struct TransformerBlock : Module {
-  TransformerBlock(int dims, int num_heads, s::optional<int> mlp_dims = s::nullopt);
+  TransformerBlock(int dims, int num_heads, s::optional<int> mlp_dims = s::nullopt, float eps = 1e-5f);
 
   s::string type_name() const override { return "TransformerBlock"; }
   mx::array forward(const mx::array& x, const Mask& mask = s::nullopt);

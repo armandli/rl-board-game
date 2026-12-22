@@ -1,20 +1,26 @@
-// play Card Janggi against a LibTorch MuZero model in the terminal: click a
-// piece and then a square (or move the cursor with the arrow keys and press
-// Enter), and set card orders by clicking the cards or with the keys 1 to 5.
+// play Card Janggi against a MuZero model in the terminal: click a piece and
+// then a square (or move the cursor with the arrow keys and press Enter), and
+// set card orders by clicking the cards or with the keys 1 to 5. Built twice:
+// card_janggi_muzero_torch_play runs a .pt model on LibTorch and
+// card_janggi_muzero_mlx_play (RLBG_PLAY_MLX) a .safetensors model on MLX.
 //
 //   card_janggi_muzero_torch_play                  # you move first
-//   card_janggi_muzero_torch_play --side second --simulations 256 --root-draws 256
+//   card_janggi_muzero_mlx_play --side second --simulations 256 --root-draws 256
 //
 // The defaults are the strongest agent measured so far: network, opening book
 // and search settings. It plays fair: its searches redraw the cards it cannot
 // see (MCGS::start, CardJanggiBookSearch::belief_state), and the screen shows
 // only what you may see of its order.
 //
-// The search runs on a worker thread that owns nothing of the game: it gets a
-// copy and posts its actions to the UI thread, which alone touches the state.
+// The search runs on one worker thread that owns nothing of the game: it gets
+// a copy and posts its actions to the UI thread, which alone touches the
+// state. It is the same thread for every move because MLX keeps a stream (and
+// its GPU queue) for each thread that ever used it.
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -22,9 +28,10 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
-#include <stop_token>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -37,20 +44,25 @@
 #include <ftxui/component/mouse.hpp>
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/terminal.hpp>
-#include <torch/torch.h>
 
 #include <card_janggi_muzero.h>
 
 #include <encoder/card_janggi_encoder.h>
+#ifdef RLBG_PLAY_MLX
+#include <mlx/mlx.h>
+#include <model/model_inference.h>
+#include <model/transformer_muzero.h>
+#else
+#include <torch/torch.h>
 #include <libtorch/model_inference.h>
+#endif
+#include <search/inference.h>
 #include <search/mcgs.h>
 #include <selfplay/card_janggi_opening_book.h>
 
 namespace s = std;
 namespace sf = std::filesystem;
 namespace r = rlbg;
-namespace lt = rlbg::libtorch;
-namespace t = torch;
 namespace fx = ftxui;
 
 using Game = r::CardJanggiMuZero;
@@ -62,6 +74,42 @@ namespace {
 constexpr int ROWS = Inner::ROWS, COLS = Inner::COLS, CELLS = Inner::NUM_CELLS, CARDS = Inner::NUM_CARDS;
 constexpr const char* CARD_MOVES[CARDS] = {"1 step straight", "knight's jump", "1 step any way", "1-2 diagonally", "exactly 2 straight"};
 
+// the network on the framework this binary is built for
+#ifdef RLBG_PLAY_MLX
+
+namespace mx = mlx::core;
+
+constexpr const char* MODEL_FILE = "data/card_janggi_refs/best_r28_step420000.safetensors";
+constexpr const char* MODEL_HELP = "Model file (.safetensors) written by muzero_torch_to_mlx";
+const s::vector<s::string> DEVICES = {"auto", "gpu", "cpu"};
+
+s::unique_ptr<r::Inference> load_inference(const s::string& file, const s::string& device, int observation_size){
+  mx::Device gpu(mx::Device::gpu);
+  const bool available = mx::is_available(gpu);
+  if (device == "gpu" and not available) throw s::runtime_error("MLX has no GPU here");
+  const bool use_gpu = device != "cpu" and available;
+  mx::set_default_device(use_gpu ? gpu : mx::Device(mx::Device::cpu));
+  return s::make_unique<r::ModelInference>(r::load_model(file), observation_size, use_gpu ? mx::float16 : mx::float32);
+}
+
+#else
+
+constexpr const char* MODEL_FILE = "data/card_janggi_refs/best_r28_step420000.pt";
+constexpr const char* MODEL_HELP = "Model file (.pt) written by card_janggi_muzero_torch_train";
+const s::vector<s::string> DEVICES = {"auto", "cuda", "cpu"};
+
+s::unique_ptr<r::Inference> load_inference(const s::string& file, const s::string& device_name, int){
+  torch::Device device = r::libtorch::parse_device(device_name);
+  // an observing search never reads a latent back, so the pool only has to
+  // hold the batch being written
+  auto inference = s::make_unique<r::libtorch::ModelInference>(r::libtorch::load_model_config(file), device,
+                                                               device.is_cuda() ? torch::kHalf : torch::kFloat, 2 * 4096);
+  inference->load_weights(file);
+  return inference;
+}
+
+#endif
+
 struct Turn {
   s::vector<int>     actions;  // up to and including the last one before the human's turn
   s::optional<float> value;    // for the model, of its last searched action
@@ -70,14 +118,12 @@ struct Turn {
 // the model's play: network, search and opening book
 struct Thinker {
   Thinker(const s::string& file, const s::string& book_file, const r::MCGSConfig& config, int simulations,
-          double belief_uniform, uint64_t seed, t::Device device)
-  : mSimulations(simulations),
-    // an observing search never reads a latent back, so the pool only has to
-    // hold the batch being written
-    mInference(lt::load_model_config(file), device, device.is_cuda() ? t::kHalf : t::kFloat, 2 * 4096)
+          double belief_uniform, uint64_t seed, const s::string& device)
+  : mSimulations(simulations), mInference(load_inference(file, device, mEncoder.observation_size()))
   {
-    mInference.load_weights(file);
-    mSearch = s::make_unique<r::MCGS<Game>>(&mEncoder, mInference.latent_size(), config, seed);
+    if (mInference->observation_size() != mEncoder.observation_size() or mInference->num_actions() != Game::NUM_ACTIONS)
+      throw s::invalid_argument(file + " is not a Card Janggi model");
+    mSearch = s::make_unique<r::MCGS<Game>>(&mEncoder, mInference->latent_size(), config, seed);
     if (book_file.empty()) return;
     auto book = s::make_shared<r::CardJanggiOpeningBook>();
     book->load_strategies(book_file);
@@ -87,22 +133,23 @@ struct Thinker {
   }
 
   // plays until it is the other player's turn: a move is two actions, a card
-  // order four. Empty when stopped; on_tick is called between evaluations
-  s::optional<Turn> play(Game game, const s::stop_token& stop, const s::function<void()>& on_tick){
+  // order four. Empty when stopped; both functions are called between
+  // evaluations
+  s::optional<Turn> play(Game game, const s::function<bool()>& stopped, const s::function<void()>& on_tick){
     const int me = game.to_play();
     Turn turn;
     r::InferenceRequests requests;
-    requests.observation_size = mInference.observation_size();
-    requests.latent_size = mInference.latent_size();
+    requests.observation_size = mInference->observation_size();
+    requests.latent_size = mInference->latent_size();
     r::InferenceResults results;
     while (not game.is_terminal() and game.to_play() == me){
       mSearch->start(game, mSimulations, false);
       while (true){
-        if (stop.stop_requested()) return s::nullopt;
+        if (stopped()) return s::nullopt;
         on_tick();
         requests.clear();
         if (not mSearch->step(requests)) break;
-        mInference.infer(requests, results);
+        mInference->infer(requests, results);
         mSearch->receive(results);
       }
       r::SearchResult res = mSearch->result(0.f);
@@ -116,8 +163,50 @@ struct Thinker {
 protected:
   r::CardJanggiEncoder<>          mEncoder;
   int                             mSimulations;
-  lt::ModelInference              mInference;
+  s::unique_ptr<r::Inference>     mInference;
   s::unique_ptr<r::Search<Game>>  mSearch;
+};
+
+// runs jobs one after the other on a single thread
+struct Worker {
+  Worker(): mThread([this]{ run(); }) {}
+  // waits for the running job; one not started yet is dropped
+  ~Worker(){
+    {
+      s::lock_guard<s::mutex> lock(mMutex);
+      mQuit = true;
+    }
+    mWake.notify_one();
+    mThread.join();
+  }
+
+  // replaces a job that has not started yet
+  void post(s::function<void()> job){
+    {
+      s::lock_guard<s::mutex> lock(mMutex);
+      mJob = s::move(job);
+    }
+    mWake.notify_one();
+  }
+
+protected:
+  void run(){
+    s::unique_lock<s::mutex> lock(mMutex);
+    while (true){
+      mWake.wait(lock, [this]{ return mQuit or mJob; });
+      if (mQuit) return;
+      s::function<void()> job = s::exchange(mJob, nullptr);
+      lock.unlock();
+      job();
+      lock.lock();
+    }
+  }
+
+  s::mutex               mMutex;
+  s::condition_variable  mWake;
+  s::function<void()>    mJob;
+  bool                   mQuit = false;
+  s::thread              mThread;  // last: starts once the rest is there
 };
 
 s::string cell_name(int cell){
@@ -155,10 +244,6 @@ struct Table {
   void stop(){
     ++mTurn;
     mThinking = false;
-    if (mWorker.joinable()){
-      mWorker.request_stop();
-      mWorker.join();
-    }
   }
 
 protected:
@@ -202,15 +287,15 @@ protected:
     mPicks.clear();
     mNote.clear();
     if (inner().is_terminal() or inner().to_play() == mHuman) return;
-    if (mWorker.joinable()) mWorker.join();
     mThinking = true;
     // App::Post is the thread-safe way in; PostEvent is not
-    mWorker = s::jthread([this, game = mPos.game, turn = ++mTurn](s::stop_token stop){
+    mWorker.post([this, game = mPos.game, turn = ++mTurn]{
+      auto stopped = [&]{ return turn != mTurn; };
       s::optional<Turn> result;
       s::string error;
       Clock::time_point last = Clock::now();
       try {
-        result = mThinker.play(game, stop, [&]{
+        result = mThinker.play(game, stopped, [&]{
           if (Clock::now() - last < s::chrono::milliseconds(100)) return;
           last = Clock::now();
           mScreen.Post(fx::Event::Custom);  // the spinner
@@ -218,7 +303,7 @@ protected:
       } catch (const s::exception& e){
         error = e.what();
       }
-      if (stop.stop_requested()) return;
+      if (stopped()) return;
       mScreen.Post(fx::Closure([this, turn, result = s::move(result), error = s::move(error)]{
         if (turn != mTurn) return;
         mThinking = false;
@@ -501,17 +586,17 @@ protected:
   bool                 mShowThreats = false;
   bool                 mShowValue = false; // off: it hints at the hidden cards
   bool                 mThinking = false;
-  uint64_t             mTurn = 0;          // numbers the searches, to drop stale results
+  s::atomic<uint64_t>  mTurn{0};           // numbers the searches; one of an older number stops
   s::array<fx::Box, CELLS> mCellBoxes{};
   s::array<fx::Box, CARDS> mCardBoxes{};
   fx::Box              mConfirmBox{};
-  s::jthread           mWorker;            // last: stops before the rest goes
+  Worker               mWorker;            // last: ends before the rest goes
 };
 
 } // namespace
 
 int main(int argc, char** argv){
-  s::string model = "data/card_janggi_refs/best_r28_step420000.pt";
+  s::string model = MODEL_FILE;
   s::string book = "data/card_janggi_refs/books/avg_defg.csv";
   s::string side = "first";
   s::string device_name = "auto";
@@ -526,7 +611,7 @@ int main(int argc, char** argv){
   config.root_solve_plies = 8;
 
   CLI::App app{"Play Card Janggi against a MuZero model"};
-  app.add_option("-m,--model", model, "Model file written by card_janggi_muzero_torch_train")->capture_default_str();
+  app.add_option("-m,--model", model, MODEL_HELP)->capture_default_str();
   app.add_option("--opening-book", book, "Opening orders the model plays and expects (CardJanggiOpeningBook); \"\" for none")->capture_default_str();
   app.add_option("--side", side, "Your side: first, second or random")->check(CLI::IsMember({"first", "second", "random"}))->capture_default_str();
   app.add_option("-s,--simulations", simulations, "Search budget per action; a move is two actions")->check(CLI::PositiveNumber)->capture_default_str();
@@ -540,7 +625,7 @@ int main(int argc, char** argv){
   app.add_option("--belief-uniform", belief_uniform, "How far the model doubts that you open by its book: share of uniform orders in its guesses")
     ->check(CLI::Range(0., 1.))->capture_default_str();
   app.add_option("--seed", seed, "Seeds the model's play (default: random)");
-  app.add_option("--device", device_name, "auto, cuda or cpu")->capture_default_str();
+  app.add_option("--device", device_name, "Where the network runs")->check(CLI::IsMember(DEVICES))->capture_default_str();
   CLI11_PARSE(app, argc, argv);
 
   for (const s::string& file : {model, book})
@@ -551,7 +636,7 @@ int main(int argc, char** argv){
   s::cout << "loading " << model << " ..." << s::endl;
   s::optional<Thinker> thinker;
   try {
-    thinker.emplace(model, book, config, simulations, belief_uniform, seed, lt::parse_device(device_name));
+    thinker.emplace(model, book, config, simulations, belief_uniform, seed, device_name);
   } catch (const s::exception& e){
     s::cerr << "cannot load the model: " << e.what() << s::endl;
     return 1;

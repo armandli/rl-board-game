@@ -28,6 +28,7 @@ struct TransformerMuZeroConfig {
   int dyn_layers = 4;
   int pred_layers = 1;
   int proj_dims = 128;
+  float norm_eps = 1e-5f;  // of every RMSNorm; models converted from LibTorch have 1e-6
 };
 
 // MuZero with every network a bidirectional transformer over board tokens
@@ -88,6 +89,11 @@ protected:
   static mx::array run_blocks(const nn::ModuleList& blocks, mx::array x);
   bool per_square_policy() const { return config.num_actions == config.num_tokens + 1; }
 };
+
+// a .safetensors file that names its configuration in the metadata, as
+// muzero_torch_to_mlx writes it; throws for files without one
+TransformerMuZeroConfig load_model_config(const s::string& file);
+s::shared_ptr<TransformerMuZero> load_model(const s::string& file);
 
 }  // namespace rlbg
 

@@ -255,14 +255,26 @@ repository root:
 
 ```sh
 build/bin/card_janggi_muzero_torch_play                # you move first; --side second or random
+build/bin/card_janggi_muzero_mlx_play                  # the same on MLX, for Macs (Metal)
 build/bin/card_janggi_muzero_torch_play --simulations 256 --root-draws 256   # cheaper search
 ```
 
 The defaults are the strongest agent measured: `best_r28_step420000` with the
 `avg_defg` opening book, 512 simulations over 512 draws of the hidden cards,
-and the solver 8 plies deep. Both files are in the repository under
-`data/card_janggi_refs`, the only tracked part of `data/`. The screen and the model's searches both keep to
+and the solver 8 plies deep. The model (`.pt` for LibTorch, `.safetensors`
+for MLX) and the book are in the repository under `data/card_janggi_refs`, the
+only tracked part of `data/`. The screen and the model's searches both keep to
 what each player may see.
+
+`muzero_torch_to_mlx` converts a LibTorch model without attention bias to the
+MLX file, configuration included. The two networks compute the same function:
+`model_test` compares them on 64 positions (within 3e-5 in float32), on
+whatever device MLX runs on, so run it once on a new machine.
+
+```sh
+build/bin/muzero_torch_to_mlx --input net.pt --output net.safetensors --reference net.reference.safetensors
+ctest --test-dir build -L model_test
+```
 
 The opening book (`src/selfplay/card_janggi_opening_book.h`) plays the
 opening as a matrix game:
@@ -347,7 +359,7 @@ GoogleTest suites live in `test/`, one executable per component:
 | `encoder_test` | features, token classes, symmetries form D4 and preserve the rules; chess side-to-move invariance under the color mirror |
 | `experience_test` | replay buffer windowing, uniform sampling, thread safety; experience file round trip, rotation, truncation |
 | `mlx_util_test` | modules, io, gradients, optimizers, transformer blocks |
-| `model_test` | `TransformerMuZero` shapes, normalization, action conditioning, weights io; `ModelInference` batching, precision, threads |
+| `model_test` | `TransformerMuZero` shapes, normalization, action conditioning, weights io; the converted Card Janggi model against LibTorch's outputs; `ModelInference` batching, precision, threads |
 | `search_test` | Gumbel schedule; MCGS against exact models of tic-tac-toe and othello: tactics, transpositions, determinism, strength |
 | `selfplay_test` | trajectory recording, inference server batching, self-play and reanalyze actors |
 | `evaluation_test` | Elo fit, arena, agents, snapshot evaluator with restart |
