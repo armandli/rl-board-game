@@ -125,6 +125,16 @@ if(TARGET rlbg_libtorch)
   target_link_libraries(card_janggi_muzero_torch_arena rlbg_libtorch CLI11::CLI11)
 endif()
 
+# play Card Janggi against a MuZero model in the terminal
+if(TARGET rlbg_libtorch)
+  add_executable(card_janggi_muzero_torch_play card_janggi_muzero_torch_play.cpp)
+
+  set_property(TARGET card_janggi_muzero_torch_play PROPERTY CXX_STANDARD 26)
+
+  target_link_libraries(card_janggi_muzero_torch_play rlbg_libtorch CLI11::CLI11
+    ftxui::screen ftxui::dom ftxui::component)
+endif()
+
 # MuZero self-play training for chess on LibTorch
 if(TARGET rlbg_libtorch)
   add_executable(chess_muzero_torch_train chess_muzero_torch_train.cpp)

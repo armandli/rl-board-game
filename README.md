@@ -250,6 +250,19 @@ redrawing of the hidden order, and self-play drifted to a few near-pure
 orders. On the best network (`best_r9_step96000`), a pure best-response
 opening beat the network's own openings 769-231.
 
+Play against the model in the terminal (80 x 24 or larger), from the
+repository root:
+
+```sh
+build/bin/card_janggi_muzero_torch_play                # you move first; --side second or random
+build/bin/card_janggi_muzero_torch_play --simulations 256 --root-draws 256   # cheaper search
+```
+
+The defaults are the strongest agent measured: `best_r28_step420000` with the
+`avg_defg` opening book, 512 simulations over 512 draws of the hidden cards,
+and the solver 8 plies deep. The screen and the model's searches both keep to
+what each player may see.
+
 The opening book (`src/selfplay/card_janggi_opening_book.h`) plays the
 opening as a matrix game:
 
