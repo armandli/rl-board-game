@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <string>
 
+#include <unistd.h>
+
 #include <gtest/gtest.h>
 
 namespace rlbg::test {
@@ -11,12 +13,15 @@ namespace rlbg::test {
 namespace s = std;
 namespace sf = std::filesystem;
 
-// an empty directory named after the running test, removed when it goes
-// out of scope
+// an empty directory named after the running test and process, removed when
+// it goes out of scope; the process id keeps suites in different executables
+// that share a test name (training_test and libtorch_test both have
+// TrainingLoop.TrainsSavesAndResumes) apart when ctest runs them in parallel
 struct TempDir {
   TempDir(){
     const testing::TestInfo* info = testing::UnitTest::GetInstance()->current_test_info();
-    s::string name = s::string("rlbg_") + info->test_suite_name() + "_" + info->name();
+    s::string name = s::string("rlbg_") + info->test_suite_name() + "_" + info->name()
+                   + "_" + s::to_string(getpid());
     path = sf::temp_directory_path() / name;
     sf::remove_all(path);
     sf::create_directories(path);

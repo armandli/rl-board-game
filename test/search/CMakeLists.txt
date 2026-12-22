@@ -5,6 +5,6 @@ endif()
 
 rlbg_add_test(search_test
   SOURCES mcgs_test.cpp
-  LIBS model evaluation search encoder
+  LIBS evaluation model search encoder
   MLX
 )

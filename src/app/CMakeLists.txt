@@ -4,7 +4,7 @@ add_executable(connectx_minimax connectx_minimax.cpp)
 set_property(TARGET connectx_minimax PROPERTY CXX_STANDARD 26)
 
 target_link_libraries(connectx_minimax util game
-  ftxui::screen ftxui::dom ftxui::component)
+  ftxui::component)  # brings ftxui::dom and ftxui::screen
 
 # play connectx against mcgs
 add_executable(connectx_mcgs connectx_mcgs.cpp)
@@ -12,7 +12,7 @@ add_executable(connectx_mcgs connectx_mcgs.cpp)
 set_property(TARGET connectx_mcgs PROPERTY CXX_STANDARD 26)
 
 target_link_libraries(connectx_mcgs util game
-  ftxui::screen ftxui::dom ftxui::component)
+  ftxui::component)  # brings ftxui::dom and ftxui::screen
 
 # connectx minimax self play
 add_executable(connectx_minimax_selfplay connectx_minimax_selfplay.cpp)
@@ -28,7 +28,7 @@ add_executable(othello_mcgs othello_mcgs.cpp)
 set_property(TARGET othello_mcgs PROPERTY CXX_STANDARD 26)
 
 target_link_libraries(othello_mcgs util game
-  ftxui::screen ftxui::dom ftxui::component)
+  ftxui::component)  # brings ftxui::dom and ftxui::screen
 
 # othello mcgs self play
 add_executable(othello_mcgs_selfplay othello_mcgs_selfplay.cpp)
@@ -44,7 +44,7 @@ add_executable(connectx_simulator connectx_simulator.cpp)
 set_property(TARGET connectx_simulator PROPERTY CXX_STANDARD 26)
 
 target_link_libraries(connectx_simulator util game
-  ftxui::screen ftxui::dom ftxui::component)
+  ftxui::component)  # brings ftxui::dom and ftxui::screen
 
 # human vs human othello simulator
 add_executable(othello_simulator othello_simulator.cpp)
@@ -52,7 +52,7 @@ add_executable(othello_simulator othello_simulator.cpp)
 set_property(TARGET othello_simulator PROPERTY CXX_STANDARD 26)
 
 target_link_libraries(othello_simulator util game
-  ftxui::screen ftxui::dom ftxui::component)
+  ftxui::component)  # brings ftxui::dom and ftxui::screen
 
 # report the available ML backend and device
 if(TARGET rlbg_torch)
@@ -132,7 +132,7 @@ if(TARGET rlbg_libtorch)
   set_property(TARGET card_janggi_muzero_torch_play PROPERTY CXX_STANDARD 26)
 
   target_link_libraries(card_janggi_muzero_torch_play rlbg_libtorch CLI11::CLI11
-    ftxui::screen ftxui::dom ftxui::component)
+    ftxui::component)  # brings ftxui::dom and ftxui::screen
 endif()
 
 if(TARGET selfplay)
@@ -143,7 +143,7 @@ if(TARGET selfplay)
   target_compile_definitions(card_janggi_muzero_mlx_play PRIVATE RLBG_PLAY_MLX)
 
   target_link_libraries(card_janggi_muzero_mlx_play selfplay CLI11::CLI11
-    ftxui::screen ftxui::dom ftxui::component)
+    ftxui::component)  # brings ftxui::dom and ftxui::screen
 endif()
 
 # convert a LibTorch MuZero model to an MLX .safetensors file
@@ -186,7 +186,7 @@ if(TARGET rlbg_libtorch)
   set_property(TARGET othello_muzero_torch_play PROPERTY CXX_STANDARD 26)
 
   target_link_libraries(othello_muzero_torch_play rlbg_libtorch CLI11::CLI11
-    ftxui::screen ftxui::dom ftxui::component)
+    ftxui::component)  # brings ftxui::dom and ftxui::screen
 endif()
 
 # chess perft and random self-play benchmark

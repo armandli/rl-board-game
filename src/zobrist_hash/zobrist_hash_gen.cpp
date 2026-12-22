@@ -23,6 +23,7 @@ void generate_file_includes(s::fstream& out, size_t player_size, size_t table_si
   out << "#ifndef RLBG_ZOBRIST_HASH\n";
   out << "#define RLBG_ZOBRIST_HASH\n";
   out << "#include <cassert>\n";
+  out << "#include <utility>\n";
   out << "\n";
   out << "#include <type_alias.h>\n";
   out << "\n";
@@ -61,7 +62,7 @@ void generate_board_hash_table(
       out << "    case 0x" << value << "U: return 0x" << hash_value << "U; break;\n";
     }
   }
-  out << "    default: assert(false);\n";
+  out << "    default: assert(false); std::unreachable();\n";
 
   out << "  }\n";
   out << "}\n";
@@ -84,7 +85,7 @@ void generate_player_hash_table(
     uint hash_value = get_next_value(dist, used);
     out << "    case 0x" << value << "U: return 0x" << hash_value << "U; break;\n";
   }
-  out << "    default: assert(false);\n";
+  out << "    default: assert(false); std::unreachable();\n";
 
   out << "  }\n";
   out << "}\n";

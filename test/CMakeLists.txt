@@ -11,6 +11,14 @@ FetchContent_Declare(googletest
 FetchContent_MakeAvailable(googletest)
 include(GoogleTest)
 
+# newer clang flags gtest-printers.h's char8_t -> char32_t cast while compiling
+# gtest itself (the suites include it as a system header, already quiet)
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-Wno-character-conversion RLBG_HAS_WNO_CHARACTER_CONVERSION)
+if(RLBG_HAS_WNO_CHARACTER_CONVERSION)
+  target_compile_options(gtest PRIVATE -Wno-character-conversion)
+endif()
+
 # helpers shared by the suites, included as <common/...>
 add_library(test_common INTERFACE)
 target_include_directories(test_common INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})

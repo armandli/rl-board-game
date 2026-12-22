@@ -3,6 +3,7 @@
 #ifndef RLBG_ZOBRIST_HASH
 #define RLBG_ZOBRIST_HASH
 #include <cassert>
+#include <utility>
 
 #include <type_alias.h>
 
@@ -268,7 +269,7 @@ inline uint zobrist_hash(uint player, uint p_index){
     case 0x8000007dU: return 0x955bb100U; break;
     case 0x8000007eU: return 0xcbd9a27fU; break;
     case 0x8000007fU: return 0x32580272U; break;
-    default: assert(false);
+    default: assert(false); std::unreachable();
   }
 }
 inline uint zobrist_hash(uint player){
@@ -276,7 +277,7 @@ inline uint zobrist_hash(uint player){
   switch (key){
     case 0x40000000U: return 0x33bb8f42U; break;
     case 0x80000000U: return 0x9ee47b4dU; break;
-    default: assert(false);
+    default: assert(false); std::unreachable();
   }
 }
 
