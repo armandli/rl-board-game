@@ -260,7 +260,8 @@ build/bin/card_janggi_muzero_torch_play --simulations 256 --root-draws 256   # c
 
 The defaults are the strongest agent measured: `best_r28_step420000` with the
 `avg_defg` opening book, 512 simulations over 512 draws of the hidden cards,
-and the solver 8 plies deep. The screen and the model's searches both keep to
+and the solver 8 plies deep. Both files are in the repository under
+`data/card_janggi_refs`, the only tracked part of `data/`. The screen and the model's searches both keep to
 what each player may see.
 
 The opening book (`src/selfplay/card_janggi_opening_book.h`) plays the
