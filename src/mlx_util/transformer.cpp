@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <vector>
 
+#include <mlx/version.h>
+
 #include <mlx_util/activations.h>
 
 namespace rlbg::nn {
@@ -59,9 +61,16 @@ mx::array MultiHeadAttention::forward(
   mx::array k = split_heads(key_proj->forward(keys), num_heads);
   mx::array v = split_heads(value_proj->forward(values), num_heads);
   float scale = std::sqrt(1.0f / q.shape(-1));
+  // MLX 0.33 added window_size (-1: no sliding window) before mask_mode
+#if MLX_VERSION_NUMERIC >= 33000
+  mx::array out = mx::fast::scaled_dot_product_attention(
+    q, k, v, scale, -1, mask ? "array" : "", mask
+  );
+#else
   mx::array out = mx::fast::scaled_dot_product_attention(
     q, k, v, scale, mask ? "array" : "", mask
   );
+#endif
   out = mx::flatten(mx::transpose(out, {0, 2, 1, 3}), -2, -1);
   return out_proj->forward(out);
 }
